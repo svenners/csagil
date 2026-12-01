@@ -1,8 +1,18 @@
-import { createServerClient } from "@supabase/ssr";
+import crypto from "crypto";
 import { cookies } from "next/headers";
 import { db } from "@/db";
-import { organizations, organizationMembers, organizationInvites, companySettings, categories, categoryRules } from "@/db/schema";
-import { eq, and, inArray } from "drizzle-orm";
+import {
+  users,
+  sessions,
+  organizations,
+  organizationMembers,
+  organizationInvites,
+  companySettings,
+  categories,
+  categoryRules,
+} from "@/db/schema";
+import { eq, and, gt, inArray } from "drizzle-orm";
+import { generateSessionToken, hashSessionToken } from "./password";
 
 export type UserRole = "owner" | "editor" | "accountant";
 
@@ -22,8 +32,10 @@ export interface AuthContext {
   availableWorkspaces: WorkspaceSummary[];
 }
 
-const DEFAULT_DEV_ORG_ID = "org-default-csagil";
+export const SESSION_COOKIE_NAME = "csagil_session";
+export const DEFAULT_DEV_ORG_ID = "org-default-csagil";
 const DEFAULT_DEV_USER_ID = "usr-dev-local";
+const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
 
 /**
  * Creates default seed categories and company settings for a new organization
@@ -134,6 +146,107 @@ export async function seedDefaultOrganizationData(orgId: string) {
 }
 
 /**
+ * Creates a database-backed session and sets an HttpOnly session cookie.
+ */
+export async function createUserSession(userId: string) {
+  const token = generateSessionToken();
+  const tokenHash = hashSessionToken(token);
+  const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000);
+
+  await db.insert(sessions).values({
+    id: `sess-${crypto.randomUUID()}`,
+    userId,
+    tokenHash,
+    expiresAt,
+  });
+
+  const cookieStore = await cookies();
+  cookieStore.set(SESSION_COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: SESSION_TTL_SECONDS,
+  });
+}
+
+/**
+ * Destroys the active session from PostgreSQL and clears auth cookies.
+ */
+export async function destroyUserSession() {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+
+  if (token) {
+    const tokenHash = hashSessionToken(token);
+    await db.delete(sessions).where(eq(sessions.tokenHash, tokenHash));
+  }
+
+  cookieStore.delete(SESSION_COOKIE_NAME);
+  cookieStore.delete("csagil_active_role");
+  cookieStore.delete("csagil_active_org_id");
+}
+
+/**
+ * Links any pending invites or email-matched placeholder memberships to a real user account.
+ */
+export async function syncUserInvitesAndMemberships(userId: string, email: string) {
+  const cleanEmail = email.trim().toLowerCase();
+
+  // 1. Accept pending invites for this email
+  const invites = await db.query.organizationInvites.findMany({
+    where: eq(organizationInvites.email, cleanEmail),
+  });
+
+  for (const invite of invites) {
+    await db
+      .insert(organizationMembers)
+      .values({
+        organizationId: invite.organizationId,
+        userId,
+        email: cleanEmail,
+        role: invite.role,
+      })
+      .onConflictDoNothing();
+
+    if (!invite.acceptedAt) {
+      await db
+        .update(organizationInvites)
+        .set({ acceptedAt: new Date() })
+        .where(eq(organizationInvites.id, invite.id));
+    }
+  }
+
+  // 2. Migrate any placeholder organization_members rows created before registration
+  const emailMemberships = await db.query.organizationMembers.findMany({
+    where: eq(organizationMembers.email, cleanEmail),
+  });
+
+  for (const m of emailMemberships) {
+    if (m.userId !== userId && m.userId.startsWith("usr-")) {
+      await db
+        .insert(organizationMembers)
+        .values({
+          organizationId: m.organizationId,
+          userId,
+          email: cleanEmail,
+          role: m.role,
+        })
+        .onConflictDoNothing();
+
+      await db
+        .delete(organizationMembers)
+        .where(
+          and(
+            eq(organizationMembers.organizationId, m.organizationId),
+            eq(organizationMembers.userId, m.userId)
+          )
+        );
+    }
+  }
+}
+
+/**
  * Ensures a default development organization exists and returns auth context
  */
 async function getDevAuthContext(): Promise<AuthContext> {
@@ -144,9 +257,10 @@ async function getDevAuthContext(): Promise<AuthContext> {
   const devUserId = DEFAULT_DEV_USER_ID;
   const devEmail = process.env.DEV_USER_EMAIL || "dev@csagil.local";
   const defaultRole = (process.env.DEV_USER_ROLE as UserRole) || "owner";
-  const devRole = (simulatedRole && ["owner", "editor", "accountant"].includes(simulatedRole))
-    ? simulatedRole
-    : defaultRole;
+  const devRole =
+    simulatedRole && ["owner", "editor", "accountant"].includes(simulatedRole)
+      ? simulatedRole
+      : defaultRole;
 
   // Ensure dev organization exists
   const existingOrg = await db.query.organizations.findFirst({
@@ -154,20 +268,26 @@ async function getDevAuthContext(): Promise<AuthContext> {
   });
 
   if (!existingOrg) {
-    await db.insert(organizations).values({
-      id: devOrgId,
-      name: "Charlton Shaw Agil Finance",
-      slug: "csagil-default",
-      currency: "BRL",
-      locale: "pt-BR",
-    }).onConflictDoNothing();
+    await db
+      .insert(organizations)
+      .values({
+        id: devOrgId,
+        name: "Charlton Shaw Agil Finance",
+        slug: "csagil-default",
+        currency: "BRL",
+        locale: "pt-BR",
+      })
+      .onConflictDoNothing();
 
-    await db.insert(organizationMembers).values({
-      organizationId: devOrgId,
-      userId: devUserId,
-      email: devEmail,
-      role: "owner",
-    }).onConflictDoNothing();
+    await db
+      .insert(organizationMembers)
+      .values({
+        organizationId: devOrgId,
+        userId: devUserId,
+        email: devEmail,
+        role: "owner",
+      })
+      .onConflictDoNothing();
 
     await seedDefaultOrganizationData(devOrgId);
   }
@@ -186,157 +306,110 @@ async function getDevAuthContext(): Promise<AuthContext> {
 }
 
 /**
- * Resolves current user and their active organization from Supabase Auth cookies or DEV_AUTH_BYPASS
+ * Resolves current user and their active organization from Neon PostgreSQL sessions or DEV_AUTH_BYPASS
  */
 export async function getAuthContext(): Promise<AuthContext | null> {
-  let rawUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim();
-  if (rawUrl && !rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
-    rawUrl = `https://${rawUrl}`;
-  }
+  const cookieStore = await cookies();
+  const rawSessionToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
 
-  let isValidUrl = false;
-  try {
-    if (rawUrl) {
-      const parsed = new URL(rawUrl);
-      isValidUrl = (parsed.protocol === "http:" || parsed.protocol === "https:") && Boolean(parsed.hostname);
-    }
-  } catch {
-    isValidUrl = false;
-  }
-
-  // 1. Check Dev Mode Bypass or invalid/missing Supabase URL
-  if (process.env.DEV_AUTH_BYPASS === "true" || !isValidUrl || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
-    return await getDevAuthContext();
-  }
-
-  // 2. Production Supabase Auth with SSR Cookie Store
-  try {
-    const cookieStore = await cookies();
-    const supabase = createServerClient(
-      rawUrl,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      {
-        cookies: {
-          getAll() {
-            return cookieStore.getAll();
-          },
-          setAll(cookiesToSet) {
-            try {
-              cookiesToSet.forEach(({ name, value, options }) =>
-                cookieStore.set(name, value, options)
-              );
-            } catch {
-              // Can be ignored in Server Component render
-            }
-          },
-        },
-      }
-    );
-
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      // If user has not signed in via Supabase yet, allow dev fallback
-      return await getDevAuthContext();
-    }
-
-    // Query all organizations where user is a member
-    let allMemberships = await db.query.organizationMembers.findMany({
-      where: eq(organizationMembers.userId, user.id),
+  if (rawSessionToken) {
+    const tokenHash = hashSessionToken(rawSessionToken);
+    const activeSession = await db.query.sessions.findFirst({
+      where: and(eq(sessions.tokenHash, tokenHash), gt(sessions.expiresAt, new Date())),
     });
 
-    if (user.email) {
-      const invites = await db.query.organizationInvites.findMany({
-        where: eq(organizationInvites.email, user.email),
+    if (activeSession) {
+      const user = await db.query.users.findFirst({
+        where: eq(users.id, activeSession.userId),
       });
 
-      for (const invite of invites) {
-        if (!allMemberships.some((m) => m.organizationId === invite.organizationId)) {
-          await db.insert(organizationMembers).values({
-            organizationId: invite.organizationId,
-            userId: user.id,
-            email: user.email,
-            role: invite.role,
-          }).onConflictDoNothing();
+      if (user) {
+        await syncUserInvitesAndMemberships(user.id, user.email);
 
-          await db.update(organizationInvites).set({ acceptedAt: new Date() }).where(eq(organizationInvites.id, invite.id));
+        let allMemberships = await db.query.organizationMembers.findMany({
+          where: eq(organizationMembers.userId, user.id),
+        });
+
+        if (allMemberships.length === 0) {
+          const newOrgId = `org-${user.id.slice(0, 12)}`;
+          await db
+            .insert(organizations)
+            .values({
+              id: newOrgId,
+              name: user.name || user.email.split("@")[0] || "My Company",
+              slug: `org-${Date.now()}`,
+              currency: "BRL",
+              locale: "pt-BR",
+            })
+            .onConflictDoNothing();
+
+          await db
+            .insert(organizationMembers)
+            .values({
+              organizationId: newOrgId,
+              userId: user.id,
+              email: user.email,
+              role: "owner",
+            })
+            .onConflictDoNothing();
+
+          await seedDefaultOrganizationData(newOrgId);
+
+          allMemberships = await db.query.organizationMembers.findMany({
+            where: eq(organizationMembers.userId, user.id),
+          });
         }
+
+        const activeOrgCookie = cookieStore.get("csagil_active_org_id")?.value;
+        const activeMember =
+          (activeOrgCookie && allMemberships.find((m) => m.organizationId === activeOrgCookie)) ||
+          allMemberships[0];
+
+        const allOrgIds = allMemberships.map((m) => m.organizationId);
+        const orgsList =
+          allOrgIds.length > 0
+            ? await db.query.organizations.findMany({
+                where: inArray(organizations.id, allOrgIds),
+              })
+            : [];
+
+        const availableWorkspaces: WorkspaceSummary[] = allMemberships.map((m) => {
+          const org = orgsList.find((o) => o.id === m.organizationId);
+          return {
+            id: m.organizationId,
+            name: org?.name || "Workspace",
+            role: m.role,
+          };
+        });
+
+        const activeOrg = orgsList.find((o) => o.id === activeMember.organizationId);
+        const simulatedRole = cookieStore.get("csagil_active_role")?.value as UserRole | undefined;
+        const effectiveRole =
+          activeMember.role === "owner" &&
+          simulatedRole &&
+          ["owner", "editor", "accountant"].includes(simulatedRole)
+            ? simulatedRole
+            : activeMember.role;
+
+        return {
+          userId: user.id,
+          email: user.email,
+          organizationId: activeMember.organizationId,
+          organizationName: activeOrg?.name || "My Company",
+          role: effectiveRole,
+          isAccountant: effectiveRole === "accountant",
+          availableWorkspaces,
+        };
       }
-
-      allMemberships = await db.query.organizationMembers.findMany({
-        where: eq(organizationMembers.userId, user.id),
-      });
     }
+  }
 
-    if (allMemberships.length === 0) {
-      // If user has no organization or invite, create their default one
-      const newOrgId = `org-${user.id.slice(0, 12)}`;
-      await db.insert(organizations).values({
-        id: newOrgId,
-        name: user.user_metadata?.company_name || user.email?.split("@")[0] || "My Company",
-        slug: `org-${Date.now()}`,
-        currency: "BRL",
-        locale: "pt-BR",
-      }).onConflictDoNothing();
-
-      await db.insert(organizationMembers).values({
-        organizationId: newOrgId,
-        userId: user.id,
-        email: user.email || "",
-        role: "owner",
-      }).onConflictDoNothing();
-
-      await seedDefaultOrganizationData(newOrgId);
-
-      allMemberships = await db.query.organizationMembers.findMany({
-        where: eq(organizationMembers.userId, user.id),
-      });
-    }
-
-    // Determine active organization: check cookie csagil_active_org_id or default to first
-    const activeOrgCookie = cookieStore.get("csagil_active_org_id")?.value;
-    const activeMember = (activeOrgCookie && allMemberships.find((m) => m.organizationId === activeOrgCookie))
-      || allMemberships[0];
-
-    // Fetch org details for all memberships
-    const allOrgIds = allMemberships.map((m) => m.organizationId);
-    const orgsList = allOrgIds.length > 0
-      ? await db.query.organizations.findMany({
-          where: inArray(organizations.id, allOrgIds),
-        })
-      : [];
-
-    const availableWorkspaces: WorkspaceSummary[] = allMemberships.map((m) => {
-      const org = orgsList.find((o) => o.id === m.organizationId);
-      return {
-        id: m.organizationId,
-        name: org?.name || "Workspace",
-        role: m.role,
-      };
-    });
-
-    const activeOrg = orgsList.find((o) => o.id === activeMember.organizationId);
-
-    const simulatedRole = cookieStore.get("csagil_active_role")?.value as UserRole | undefined;
-    const effectiveRole = (activeMember.role === "owner" && simulatedRole && ["owner", "editor", "accountant"].includes(simulatedRole))
-      ? simulatedRole
-      : activeMember.role;
-
-    return {
-      userId: user.id,
-      email: user.email || activeMember.email,
-      organizationId: activeMember.organizationId,
-      organizationName: activeOrg?.name || "My Company",
-      role: effectiveRole,
-      isAccountant: effectiveRole === "accountant",
-      availableWorkspaces,
-    };
-  } catch (err) {
-    console.warn("Supabase auth resolution failed, falling back to dev context:", err);
+  // Local dev bypass when explicitly enabled
+  if (process.env.DEV_AUTH_BYPASS === "true") {
     return await getDevAuthContext();
   }
+
+  return null;
 }
 
 /**
@@ -345,6 +418,8 @@ export async function getAuthContext(): Promise<AuthContext | null> {
  */
 export function assertCanMutate(auth: AuthContext) {
   if (auth.isAccountant) {
-    throw new Error("FORBIDDEN_ACCOUNTANT_READ_ONLY: The accountant role has read-only access and cannot modify financial records.");
+    throw new Error(
+      "FORBIDDEN_ACCOUNTANT_READ_ONLY: The accountant role has read-only access and cannot modify financial records."
+    );
   }
 }

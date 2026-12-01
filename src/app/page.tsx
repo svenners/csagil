@@ -17,6 +17,7 @@ export default function Home() {
   const [isOpenMobile, setIsOpenMobile] = useState(false);
   const [isAccountant, setIsAccountant] = useState(false);
   const [userEmail, setUserEmail] = useState("");
+  const [authChecking, setAuthChecking] = useState(true);
   const [organizationId, setOrganizationId] = useState("");
   const [organizationName, setOrganizationName] = useState("CS Agil Finance");
   const [availableWorkspaces, setAvailableWorkspaces] = useState<Array<{ id: string; name: string; role: string }>>([]);
@@ -25,6 +26,10 @@ export default function Home() {
     async function checkAuth() {
       try {
         const res = await fetch("/api/auth/me");
+        if (res.status === 401) {
+          window.location.href = "/login";
+          return;
+        }
         if (res.ok) {
           const data = await res.json();
           if (data.authenticated) {
@@ -33,10 +38,15 @@ export default function Home() {
             setOrganizationId(data.organizationId || "");
             setOrganizationName(data.organizationName || "CS Agil Finance");
             setAvailableWorkspaces(data.availableWorkspaces || []);
+          } else {
+            window.location.href = "/login";
+            return;
           }
         }
       } catch (err) {
         console.error("Failed to fetch auth session:", err);
+      } finally {
+        setAuthChecking(false);
       }
     }
     checkAuth();
@@ -46,6 +56,17 @@ export default function Home() {
     setSearchQuery(q);
     setActiveTab("transactions");
   };
+
+  if (authChecking) {
+    return (
+      <div className="min-h-screen bg-[#fdfdf9] flex items-center justify-center">
+        <div className="text-center space-y-2">
+          <div className="w-8 h-8 border-2 border-[#2f5c40] border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="text-xs font-semibold text-[#78897d]">Loading CS Agil Finance...</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#fdfdf9] flex">

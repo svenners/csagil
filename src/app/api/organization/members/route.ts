@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse, connection } from "next/server";
 import { getAuthContext, assertCanMutate } from "@/lib/auth";
 import { db } from "@/db";
-import { organizationMembers, organizationInvites } from "@/db/schema";
+import { users, organizationMembers, organizationInvites } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import crypto from "crypto";
-import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
+import { hashPassword } from "@/lib/password";
 
 export async function GET() {
   await connection();
@@ -20,9 +20,7 @@ export async function GET() {
     });
 
     const invites = await db.query.organizationInvites.findMany({
-      where: and(
-        eq(organizationInvites.organizationId, auth.organizationId),
-      ),
+      where: eq(organizationInvites.organizationId, auth.organizationId),
       orderBy: (table, { desc }) => [desc(table.createdAt)],
     });
 
@@ -51,55 +49,59 @@ export async function POST(req: NextRequest) {
     assertCanMutate(auth);
 
     const { email, role, password } = await req.json();
-    if (!email || !email.includes("@")) {
-      return NextResponse.json({ error: "A valid email address is required." }, { status: 400 });
+    if (!email || !String(email).includes("@")) {
+      return NextResponse.json(
+        { error: "A valid email address is required." },
+        { status: 400 }
+      );
+    }
+
+    if (password && String(password).length < 6) {
+      return NextResponse.json(
+        { error: "Initial password must be at least 6 characters." },
+        { status: 400 }
+      );
     }
 
     const targetRole = role === "accountant" ? "accountant" : "editor";
-    const cleanEmail = email.trim().toLowerCase();
+    const cleanEmail = String(email).trim().toLowerCase();
 
-    // 1. If password is provided, attempt to provision or update user in Supabase Auth
-    let supabaseUserId: string | null = null;
+    // 1. Resolve or provision user in native PostgreSQL `users` table
+    let resolvedUserId: string | null = null;
     let authNote = "";
 
-    if (password && password.length >= 6) {
-      const admin = getSupabaseAdmin();
-      if (admin) {
-        try {
-          const { data: createData, error: createErr } = await admin.auth.admin.createUser({
-            email: cleanEmail,
-            password: password,
-            email_confirm: true,
-            user_metadata: { company_name: "CS Agil Workspace" },
-          });
+    const existingUser = await db.query.users.findFirst({
+      where: eq(users.email, cleanEmail),
+    });
 
-          if (createData?.user) {
-            supabaseUserId = createData.user.id;
-            authNote = " Password configured and auto-confirmed! User can log in immediately at /login.";
-          } else if (createErr?.message?.toLowerCase().includes("already registered") || createErr?.message?.toLowerCase().includes("already exists")) {
-            // Find existing user and update password
-            const { data: listData } = await admin.auth.admin.listUsers();
-            const existingUser = listData?.users?.find((u) => u.email?.toLowerCase() === cleanEmail);
-            if (existingUser) {
-              await admin.auth.admin.updateUserById(existingUser.id, {
-                password: password,
-                email_confirm: true,
-              });
-              supabaseUserId = existingUser.id;
-              authNote = " Existing account updated with the new password and auto-confirmed!";
-            }
-          } else if (createErr) {
-            console.warn("Supabase admin createUser warning:", createErr);
-          }
-        } catch (e: any) {
-          console.warn("Supabase admin operation failed:", e.message);
-        }
+    if (existingUser) {
+      resolvedUserId = existingUser.id;
+      if (password && String(password).length >= 6) {
+        const newHash = await hashPassword(String(password));
+        await db
+          .update(users)
+          .set({ passwordHash: newHash, updatedAt: new Date() })
+          .where(eq(users.id, existingUser.id));
+        authNote = " Password updated! User can sign in immediately at /login.";
       } else {
-        authNote = " (To enable direct password provisioning, add SUPABASE_SERVICE_ROLE_KEY in Vercel. Otherwise, the user can set their password under Register at /login).";
+        authNote = " Linked to existing account — user can sign in at /login.";
       }
+    } else if (password && String(password).length >= 6) {
+      const newUserId = `u-${crypto.randomUUID()}`;
+      const passwordHash = await hashPassword(String(password));
+      await db.insert(users).values({
+        id: newUserId,
+        email: cleanEmail,
+        name: cleanEmail.split("@")[0],
+        passwordHash,
+      });
+      resolvedUserId = newUserId;
+      authNote = " Account & password created! User can sign in immediately at /login.";
+    } else {
+      authNote = " Invite saved! Ask the user to register with this email at /login to set their password.";
     }
 
-    // 2. Check if email is already an active member in this organization
+    // 2. Check if email is already listed in this organization
     const existingMember = await db.query.organizationMembers.findFirst({
       where: and(
         eq(organizationMembers.organizationId, auth.organizationId),
@@ -108,18 +110,39 @@ export async function POST(req: NextRequest) {
     });
 
     if (existingMember) {
-      await db
-        .update(organizationMembers)
-        .set({
-          role: targetRole,
-          userId: supabaseUserId || existingMember.userId,
-        })
-        .where(
-          and(
-            eq(organizationMembers.organizationId, auth.organizationId),
-            eq(organizationMembers.userId, existingMember.userId)
-          )
-        );
+      const nextUserId = resolvedUserId || existingMember.userId;
+
+      if (nextUserId !== existingMember.userId) {
+        // Replace placeholder membership with real user ID
+        await db
+          .insert(organizationMembers)
+          .values({
+            organizationId: auth.organizationId,
+            userId: nextUserId,
+            email: cleanEmail,
+            role: targetRole,
+          })
+          .onConflictDoNothing();
+
+        await db
+          .delete(organizationMembers)
+          .where(
+            and(
+              eq(organizationMembers.organizationId, auth.organizationId),
+              eq(organizationMembers.userId, existingMember.userId)
+            )
+          );
+      } else {
+        await db
+          .update(organizationMembers)
+          .set({ role: targetRole })
+          .where(
+            and(
+              eq(organizationMembers.organizationId, auth.organizationId),
+              eq(organizationMembers.userId, existingMember.userId)
+            )
+          );
+      }
 
       return NextResponse.json({
         success: true,
@@ -128,30 +151,37 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // 3. Create an invitation record
+    // 3. Create an invitation record (auto-marked accepted if account already provisioned)
     const token = crypto.randomBytes(24).toString("hex");
     const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 30); // 30 days validity
+    expiresAt.setDate(expiresAt.getDate() + 30);
 
     const inviteId = `inv-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
 
-    await db.insert(organizationInvites).values({
-      id: inviteId,
-      organizationId: auth.organizationId,
-      email: cleanEmail,
-      role: targetRole,
-      token,
-      expiresAt,
-    }).onConflictDoNothing();
+    await db
+      .insert(organizationInvites)
+      .values({
+        id: inviteId,
+        organizationId: auth.organizationId,
+        email: cleanEmail,
+        role: targetRole,
+        token,
+        expiresAt,
+        acceptedAt: resolvedUserId ? new Date() : null,
+      })
+      .onConflictDoNothing();
 
     // 4. Add to organizationMembers
-    const finalUserId = supabaseUserId || `usr-${crypto.randomBytes(6).toString("hex")}`;
-    await db.insert(organizationMembers).values({
-      organizationId: auth.organizationId,
-      userId: finalUserId,
-      email: cleanEmail,
-      role: targetRole,
-    }).onConflictDoNothing();
+    const finalUserId = resolvedUserId || `usr-${crypto.randomBytes(6).toString("hex")}`;
+    await db
+      .insert(organizationMembers)
+      .values({
+        organizationId: auth.organizationId,
+        userId: finalUserId,
+        email: cleanEmail,
+        role: targetRole,
+      })
+      .onConflictDoNothing();
 
     return NextResponse.json({
       success: true,
@@ -212,7 +242,10 @@ export async function DELETE(req: NextRequest) {
     if (userId) {
       // Prevent deleting self if owner
       if (userId === auth.userId) {
-        return NextResponse.json({ error: "Cannot delete your own active owner account." }, { status: 400 });
+        return NextResponse.json(
+          { error: "Cannot delete your own active owner account." },
+          { status: 400 }
+        );
       }
 
       await db

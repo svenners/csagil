@@ -9,7 +9,10 @@ export default defineConfig({
   out: "./src/db/migrations",
   dialect: "postgresql",
   dbCredentials: {
-    url: process.env.DATABASE_URL || "postgres://csagil_user:csagil_password@localhost:5432/csagil_db",
+    url:
+      process.env.DATABASE_URL ||
+      process.env.POSTGRES_URL ||
+      "postgres://csagil_user:csagil_password@localhost:5432/csagil_db",
   },
   verbose: true,
   strict: true,

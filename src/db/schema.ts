@@ -13,6 +13,30 @@ import {
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
+// 0. Users & Sessions (Native PostgreSQL Auth — Neon compatible, zero external auth lock-in)
+export const users = pgTable("users", {
+  id: text("id").primaryKey(),
+  email: text("email").notNull().unique(),
+  name: text("name"),
+  passwordHash: text("password_hash").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const sessions = pgTable(
+  "sessions",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("idx_sessions_user").on(table.userId)]
+);
+
 // 1. Organizations & Workspaces
 export const organizations = pgTable("organizations", {
   id: text("id").primaryKey(), // nanoid or uuid
@@ -31,7 +55,7 @@ export const organizationMembers = pgTable(
     organizationId: text("organization_id")
       .notNull()
       .references(() => organizations.id, { onDelete: "cascade" }),
-    userId: text("user_id").notNull(), // Supabase auth.users ID or local dev UID
+    userId: text("user_id").notNull(), // References users.id or local dev UID
     email: text("email").notNull(),
     role: text("role").$type<"owner" | "editor" | "accountant">().default("editor").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),

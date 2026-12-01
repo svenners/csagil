@@ -136,9 +136,6 @@ export function Sidebar({
                 onClick={async () => {
                   try {
                     await fetch("/api/auth/logout", { method: "POST" });
-                    const { createClient } = await import("@/lib/supabaseClient");
-                    const supabase = createClient();
-                    await supabase.auth.signOut();
                   } catch (e) {
                     console.error(e);
                   }
