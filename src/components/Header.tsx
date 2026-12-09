@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Search, Menu, HardDrive, ShieldCheck, Globe, Bell, Building2 } from "lucide-react";
+import { Search, Menu, HardDrive, ShieldCheck, Globe, Bell, Building2, X } from "lucide-react";
 import { useLanguage } from "@/lib/LanguageContext";
 import { NavTab } from "./Sidebar";
 
@@ -57,7 +57,7 @@ export function Header({
           {titleMap[activeTab]}
         </h2>
 
-        {/* Global Search Bar (Wired to URL/Ledger search) */}
+        {/* Global Search Bar (Live-synced with Transactions Ledger) */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -65,14 +65,30 @@ export function Header({
           }}
           className="relative max-w-md w-full ml-0 lg:ml-2"
         >
-          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#78897d]" />
+          <button
+            type="submit"
+            aria-label="Search transactions"
+            className="absolute left-3 top-1/2 -translate-y-1/2 text-[#4a7c59] hover:text-[#2f5c40]"
+          >
+            <Search className="w-4 h-4" />
+          </button>
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={t.common.search}
-            className="w-full pl-10 pr-4 py-1.5 rounded-full border border-[#bfcbbd]/70 bg-[#f6f8df] text-xs md:text-sm text-[#1a1d17] placeholder-[#78897d] focus:outline-none focus:ring-2 focus:ring-[#4a7c59] focus:bg-white transition-all shadow-2xs"
+            placeholder="Search transactions, statement or receipt filename..."
+            className="w-full pl-9 pr-8 py-1.5 rounded-full border border-[#9cb19e] bg-white text-xs md:text-sm text-[#11140e] placeholder-[#78897d] focus:outline-none focus:ring-2 focus:ring-[#4a7c59] transition-all shadow-2xs"
           />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              aria-label="Clear search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-[#78897d] hover:text-[#1a1d17] hover:bg-[#f0f2da]"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </form>
       </div>
 

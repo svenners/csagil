@@ -35,6 +35,7 @@ import {
 interface TransactionsViewProps {
   isAccountant?: boolean;
   initialSearchQuery?: string;
+  onSearchQueryChange?: (q: string) => void;
   initialCategoryFilter?: string;
   statementFilter?: { id: string; fileName: string } | null;
   onSelectStatementFilter?: (stmt: { id: string; fileName: string }) => void;
@@ -44,6 +45,7 @@ interface TransactionsViewProps {
 export function TransactionsView({
   isAccountant = false,
   initialSearchQuery = "",
+  onSearchQueryChange,
   initialCategoryFilter = "All",
   statementFilter = null,
   onSelectStatementFilter,
@@ -65,12 +67,31 @@ export function TransactionsView({
   const [categoryFilter, setCategoryFilter] = useState(initialCategoryFilter);
   const [receiptFilter, setReceiptFilter] = useState("All");
   const [searchQuery, setSearchQuery] = useState(initialSearchQuery);
+  const [debouncedSearch, setDebouncedSearch] = useState(initialSearchQuery);
   const [jumpPage, setJumpPage] = useState("");
 
   useEffect(() => {
     setCategoryFilter(initialCategoryFilter || "All");
     setPage(1);
   }, [initialCategoryFilter]);
+
+  useEffect(() => {
+    setSearchQuery(initialSearchQuery || "");
+    setPage(1);
+  }, [initialSearchQuery]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim());
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  const updateSearchQuery = (val: string) => {
+    setSearchQuery(val);
+    onSearchQueryChange?.(val);
+    setPage(1);
+  };
 
   // Modals
   const [showAddModal, setShowAddModal] = useState(false);
@@ -145,7 +166,7 @@ export function TransactionsView({
         status: statusFilter,
         categoryId: categoryFilter,
         receiptStatus: receiptFilter,
-        q: searchQuery,
+        q: debouncedSearch,
       });
       if (statementFilter?.id) {
         params.set("statementId", statementFilter.id);
@@ -192,7 +213,7 @@ export function TransactionsView({
 
   useEffect(() => {
     fetchTransactions();
-  }, [page, selectedYear, selectedMonth, typeFilter, statusFilter, categoryFilter, receiptFilter, searchQuery, statementFilter?.id]);
+  }, [page, selectedYear, selectedMonth, typeFilter, statusFilter, categoryFilter, receiptFilter, debouncedSearch, statementFilter?.id]);
 
   useEffect(() => {
     fetchCategories();
@@ -595,65 +616,93 @@ export function TransactionsView({
 
       {/* Filter Toolbar */}
       <div className="bg-white p-4 rounded-2xl border border-[#bfcbbd]/60 shadow-2xs space-y-3">
-        {/* Quick Period Buttons */}
-        <div className="flex flex-wrap gap-2 text-xs font-bold">
-          <button
-            onClick={() => {
-              setSelectedYear("All");
-              setSelectedMonth("All");
-              setCategoryFilter("All");
-              setTypeFilter("All");
-              setStatusFilter("All");
-              setReceiptFilter("All");
-              onClearStatementFilter?.();
-              setPage(1);
-            }}
-            className={`px-3 py-1.5 rounded-xl border transition-colors ${
-              selectedYear === "All" && selectedMonth === "All" && categoryFilter === "All" && receiptFilter === "All"
-                ? "bg-[#2f5c40] text-white border-[#2f5c40]"
-                : "bg-[#f6f8df] border-[#bfcbbd] text-[#495a4f] hover:text-[#1a1d17]"
-            }`}
-          >
-            {t.ledger.allTime}
-          </button>
-          <button
-            onClick={() => {
-              const now = new Date();
-              setSelectedYear(String(now.getFullYear()));
-              setSelectedMonth(String(now.getMonth() + 1).padStart(2, "0"));
-              setPage(1);
-            }}
-            className="px-3 py-1.5 rounded-xl border bg-[#f6f8df] border-[#bfcbbd] text-[#495a4f] hover:text-[#1a1d17]"
-          >
-            {t.ledger.thisMonth}
-          </button>
-          <button
-            onClick={() => {
-              const now = new Date();
-              setSelectedYear(String(now.getFullYear()));
-              setSelectedMonth("All");
-              setPage(1);
-            }}
-            className="px-3 py-1.5 rounded-xl border bg-[#f6f8df] border-[#bfcbbd] text-[#495a4f] hover:text-[#1a1d17]"
-          >
-            {t.ledger.thisYear}
-          </button>
-          {receiptStats.pendingReviewCount > 0 && (
+        {/* Quick Period Buttons + Inline Search */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+          <div className="flex flex-wrap gap-2">
             <button
               onClick={() => {
-                setReceiptFilter(receiptFilter === "uncertain" ? "All" : "uncertain");
+                setSelectedYear("All");
+                setSelectedMonth("All");
+                setCategoryFilter("All");
+                setTypeFilter("All");
+                setStatusFilter("All");
+                setReceiptFilter("All");
+                updateSearchQuery("");
+                onClearStatementFilter?.();
                 setPage(1);
               }}
-              className={`px-3 py-1.5 rounded-xl border transition-colors flex items-center gap-1 ${
-                receiptFilter === "uncertain"
-                  ? "bg-amber-500 text-white border-amber-500"
-                  : "bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100"
+              className={`px-3 py-1.5 rounded-xl border transition-colors ${
+                selectedYear === "All" &&
+                selectedMonth === "All" &&
+                categoryFilter === "All" &&
+                receiptFilter === "All" &&
+                !searchQuery
+                  ? "bg-[#2f5c40] text-white border-[#2f5c40]"
+                  : "bg-[#f6f8df] border-[#bfcbbd] text-[#495a4f] hover:text-[#1a1d17]"
               }`}
             >
-              <AlertTriangle className="w-3.5 h-3.5" />
-              <span>Uncertain Receipts ({receiptStats.pendingReviewCount})</span>
+              {t.ledger.allTime}
             </button>
-          )}
+            <button
+              onClick={() => {
+                const now = new Date();
+                setSelectedYear(String(now.getFullYear()));
+                setSelectedMonth(String(now.getMonth() + 1).padStart(2, "0"));
+                setPage(1);
+              }}
+              className="px-3 py-1.5 rounded-xl border bg-[#f6f8df] border-[#bfcbbd] text-[#495a4f] hover:text-[#1a1d17]"
+            >
+              {t.ledger.thisMonth}
+            </button>
+            <button
+              onClick={() => {
+                const now = new Date();
+                setSelectedYear(String(now.getFullYear()));
+                setSelectedMonth("All");
+                setPage(1);
+              }}
+              className="px-3 py-1.5 rounded-xl border bg-[#f6f8df] border-[#bfcbbd] text-[#495a4f] hover:text-[#1a1d17]"
+            >
+              {t.ledger.thisYear}
+            </button>
+            {receiptStats.pendingReviewCount > 0 && (
+              <button
+                onClick={() => {
+                  setReceiptFilter(receiptFilter === "uncertain" ? "All" : "uncertain");
+                  setPage(1);
+                }}
+                className={`px-3 py-1.5 rounded-xl border transition-colors flex items-center gap-1 ${
+                  receiptFilter === "uncertain"
+                    ? "bg-amber-500 text-white border-amber-500"
+                    : "bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100"
+                }`}
+              >
+                <AlertTriangle className="w-3.5 h-3.5" />
+                <span>Uncertain Receipts ({receiptStats.pendingReviewCount})</span>
+              </button>
+            )}
+          </div>
+
+          <div className="relative w-full sm:w-72 font-normal">
+            <Search className="w-3.5 h-3.5 text-[#4a7c59] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => updateSearchQuery(e.target.value)}
+              placeholder="Filter by merchant, statement, receipt, amount..."
+              className="w-full pl-8 pr-7 py-1.5 rounded-xl border border-[#9cb19e] bg-white text-[#11140e] text-xs font-semibold placeholder-[#78897d] focus:border-[#2f5c40] focus:outline-none"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => updateSearchQuery("")}
+                aria-label="Clear filter search"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-[#78897d] hover:text-[#1a1d17] hover:bg-[#f0f2da]"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Detailed Dropdown Filters */}

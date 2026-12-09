@@ -68,23 +68,47 @@ export async function GET(req: NextRequest) {
     if (status && status !== "All") conditions.push(eq(transactions.status, status as any));
 
     if (query) {
-      conditions.push(
-        or(
-          ilike(transactions.merchant, `%${query}%`),
-          ilike(transactions.description, `%${query}%`),
-          ilike(transactions.notes, `%${query}%`),
-          ilike(transactions.accountName, `%${query}%`),
-          ilike(transactions.googleDriveFileName, `%${query}%`)
-        )!
-      );
+      const searchClauses: any[] = [
+        ilike(transactions.merchant, `%${query}%`),
+        ilike(transactions.description, `%${query}%`),
+        ilike(transactions.notes, `%${query}%`),
+        ilike(transactions.accountName, `%${query}%`),
+        ilike(transactions.googleDriveFileName, `%${query}%`),
+        ilike(statements.fileName, `%${query}%`),
+        ilike(categories.name, `%${query}%`),
+        sql`${transactions.txDate}::text ILIKE ${`%${query}%`}`,
+      ];
+
+      // Also support searching by monetary amount (e.g. "2189.63", "2189,63", "2.189,63", "2189-63")
+      const cleanedNum = query
+        .replace(/^r\$\s*/i, "")
+        .replace(/\s+/g, "")
+        .replace(/^-/, "");
+      let parsedCents: number | null = null;
+      if (/^\d{1,3}(\.\d{3})*,\d{1,2}$/.test(cleanedNum)) {
+        const normalized = cleanedNum.replace(/\./g, "").replace(",", ".");
+        parsedCents = Math.round(parseFloat(normalized) * 100);
+      } else if (/^\d+[.,-]\d{1,2}$/.test(cleanedNum)) {
+        const normalized = cleanedNum.replace(/[,-]/g, ".");
+        parsedCents = Math.round(parseFloat(normalized) * 100);
+      } else if (/^\d{1,7}$/.test(cleanedNum)) {
+        parsedCents = parseInt(cleanedNum, 10) * 100;
+      }
+      if (parsedCents !== null && Number.isFinite(parsedCents) && parsedCents > 0) {
+        searchClauses.push(sql`abs(${transactions.amountCents}) = ${parsedCents}`);
+      }
+
+      conditions.push(or(...searchClauses)!);
     }
 
     const whereClause = and(...conditions);
 
-    // Count total items
+    // Count total items (with same joins so statement/category/receipt filters & search work identically)
     const [countResult] = await db
       .select({ count: sql<number>`count(*)::int` })
       .from(transactions)
+      .leftJoin(categories, eq(transactions.categoryId, categories.id))
+      .leftJoin(statements, eq(transactions.statementId, statements.id))
       .leftJoin(
         receiptMatchReviews,
         and(

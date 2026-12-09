@@ -110,6 +110,7 @@ export default function Home() {
             <TransactionsView
               isAccountant={isAccountant}
               initialSearchQuery={searchQuery}
+              onSearchQueryChange={setSearchQuery}
               initialCategoryFilter={initialCategoryFilter}
               statementFilter={statementFilter}
               onSelectStatementFilter={(stmt) => setStatementFilter(stmt)}
