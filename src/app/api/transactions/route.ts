@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse, connection } from "next/server";
 import { getAuthContext, assertCanMutate } from "@/lib/auth";
 import { db } from "@/db";
-import { transactions, categories, categoryRules, periodLocks, auditLogs, statements } from "@/db/schema";
-import { eq, and, desc, gte, lte, ilike, or, sql, isNull } from "drizzle-orm";
+import { transactions, categories, categoryRules, periodLocks, auditLogs, statements, receiptMatchReviews } from "@/db/schema";
+import { eq, and, desc, gte, lte, ilike, or, sql, isNull, isNotNull } from "drizzle-orm";
 import { findMatchingCategoryRule } from "@/lib/categoryRulesEngine";
 
 export async function GET(req: NextRequest) {
@@ -24,6 +24,7 @@ export async function GET(req: NextRequest) {
     const endDate = searchParams.get("endDate");
     const categoryId = searchParams.get("categoryId");
     const statementId = searchParams.get("statementId");
+    const receiptStatus = searchParams.get("receiptStatus"); // 'All' | 'linked' | 'missing' | 'uncertain'
     const type = searchParams.get("type"); // 'credit' | 'debit'
     const status = searchParams.get("status"); // 'Cleared' | 'Pending' | 'Flagged'
     const query = searchParams.get("q")?.trim();
@@ -56,6 +57,13 @@ export async function GET(req: NextRequest) {
     } else if (statementId && statementId !== "All") {
       conditions.push(eq(transactions.statementId, statementId));
     }
+    if (receiptStatus === "linked") {
+      conditions.push(isNotNull(transactions.googleDriveUrl));
+    } else if (receiptStatus === "missing") {
+      conditions.push(isNull(transactions.googleDriveUrl));
+    } else if (receiptStatus === "uncertain") {
+      conditions.push(eq(receiptMatchReviews.status, "pending"));
+    }
     if (type && type !== "All") conditions.push(eq(transactions.type, type as "credit" | "debit"));
     if (status && status !== "All") conditions.push(eq(transactions.status, status as any));
 
@@ -65,7 +73,8 @@ export async function GET(req: NextRequest) {
           ilike(transactions.merchant, `%${query}%`),
           ilike(transactions.description, `%${query}%`),
           ilike(transactions.notes, `%${query}%`),
-          ilike(transactions.accountName, `%${query}%`)
+          ilike(transactions.accountName, `%${query}%`),
+          ilike(transactions.googleDriveFileName, `%${query}%`)
         )!
       );
     }
@@ -76,12 +85,19 @@ export async function GET(req: NextRequest) {
     const [countResult] = await db
       .select({ count: sql<number>`count(*)::int` })
       .from(transactions)
+      .leftJoin(
+        receiptMatchReviews,
+        and(
+          eq(receiptMatchReviews.transactionId, transactions.id),
+          eq(receiptMatchReviews.organizationId, auth.organizationId)
+        )
+      )
       .where(whereClause);
 
     const totalCount = countResult?.count || 0;
     const totalPages = Math.ceil(totalCount / pageSize) || 1;
 
-    // Fetch paginated transactions with category name & linked statement joined
+    // Fetch paginated transactions with category name, linked statement & receipt review status
     const rows = await db
       .select({
         id: transactions.id,
@@ -96,6 +112,9 @@ export async function GET(req: NextRequest) {
         googleDriveUrl: transactions.googleDriveUrl,
         googleDriveFileName: transactions.googleDriveFileName,
         googleDriveFileId: transactions.googleDriveFileId,
+        receiptReviewStatus: receiptMatchReviews.status,
+        receiptReviewReason: receiptMatchReviews.reason,
+        receiptReviewCandidatesCount: sql<number>`coalesce(jsonb_array_length(${receiptMatchReviews.candidatesJson}), 0)::int`,
         linkedInvoiceId: transactions.linkedInvoiceId,
         statementId: transactions.statementId,
         statementFileName: statements.fileName,
@@ -111,6 +130,13 @@ export async function GET(req: NextRequest) {
       .from(transactions)
       .leftJoin(categories, eq(transactions.categoryId, categories.id))
       .leftJoin(statements, eq(transactions.statementId, statements.id))
+      .leftJoin(
+        receiptMatchReviews,
+        and(
+          eq(receiptMatchReviews.transactionId, transactions.id),
+          eq(receiptMatchReviews.organizationId, auth.organizationId)
+        )
+      )
       .where(whereClause)
       .orderBy(desc(transactions.txDate), desc(transactions.createdAt))
       .limit(pageSize)
@@ -263,6 +289,7 @@ export async function PATCH(req: NextRequest) {
       notes,
       googleDriveUrl,
       googleDriveFileName,
+      googleDriveFileId,
     } = body;
 
     if (!id) {
@@ -296,6 +323,7 @@ export async function PATCH(req: NextRequest) {
     if (notes !== undefined) updates.notes = notes;
     if (googleDriveUrl !== undefined) updates.googleDriveUrl = googleDriveUrl;
     if (googleDriveFileName !== undefined) updates.googleDriveFileName = googleDriveFileName;
+    if (googleDriveFileId !== undefined) updates.googleDriveFileId = googleDriveFileId;
 
     await db
       .update(transactions)

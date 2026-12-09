@@ -20,9 +20,17 @@ import {
   ArrowUpDown,
   Pencil,
   Zap,
-  CheckCircle2
+  CheckCircle2,
+  Receipt,
+  AlertTriangle,
+  Link2
 } from "lucide-react";
 import { useLanguage } from "@/lib/LanguageContext";
+import {
+  ReceiptResolutionModal,
+  type PendingReceiptReview,
+  type ManualPickerTransaction,
+} from "@/components/ReceiptResolutionModal";
 
 interface TransactionsViewProps {
   isAccountant?: boolean;
@@ -53,6 +61,7 @@ export function TransactionsView({
   const [typeFilter, setTypeFilter] = useState("All");
   const [statusFilter, setStatusFilter] = useState("All");
   const [categoryFilter, setCategoryFilter] = useState("All");
+  const [receiptFilter, setReceiptFilter] = useState("All");
   const [searchQuery, setSearchQuery] = useState(initialSearchQuery);
   const [jumpPage, setJumpPage] = useState("");
 
@@ -60,6 +69,18 @@ export function TransactionsView({
   const [showAddModal, setShowAddModal] = useState(false);
   const [categoriesList, setCategoriesList] = useState<any[]>([]);
   const [actionBanner, setActionBanner] = useState<string | null>(null);
+
+  // Receipt review & linking state
+  const [receiptStats, setReceiptStats] = useState({
+    linkedCount: 0,
+    pendingReviewCount: 0,
+    catalogCount: 0,
+  });
+  const [pendingReviews, setPendingReviews] = useState<PendingReceiptReview[]>([]);
+  const [showReceiptModal, setShowReceiptModal] = useState(false);
+  const [receiptModalMode, setReceiptModalMode] = useState<"queue" | "picker">("queue");
+  const [focusReviewTxId, setFocusReviewTxId] = useState<string | null>(null);
+  const [pickerTx, setPickerTx] = useState<ManualPickerTransaction | null>(null);
 
   // Edit Transaction & Create Rule Modal state
   const [editingTx, setEditingTx] = useState<any | null>(null);
@@ -102,6 +123,7 @@ export function TransactionsView({
         type: typeFilter,
         status: statusFilter,
         categoryId: categoryFilter,
+        receiptStatus: receiptFilter,
         q: searchQuery,
       });
       if (statementFilter?.id) {
@@ -134,12 +156,26 @@ export function TransactionsView({
     }
   };
 
+  const fetchReceiptSummary = async () => {
+    try {
+      const res = await fetch("/api/receipts");
+      if (res.ok) {
+        const json = await res.json();
+        if (json.stats) setReceiptStats(json.stats);
+        setPendingReviews(json.pendingReviews || []);
+      }
+    } catch (e) {
+      // ignore
+    }
+  };
+
   useEffect(() => {
     fetchTransactions();
-  }, [page, selectedYear, selectedMonth, typeFilter, statusFilter, categoryFilter, searchQuery, statementFilter?.id]);
+  }, [page, selectedYear, selectedMonth, typeFilter, statusFilter, categoryFilter, receiptFilter, searchQuery, statementFilter?.id]);
 
   useEffect(() => {
     fetchCategories();
+    fetchReceiptSummary();
   }, []);
 
   const handleCreateTransaction = async (e: React.FormEvent) => {
@@ -331,11 +367,36 @@ export function TransactionsView({
         <div>
           <h2 className="text-xl font-bold text-[#1a1d17]">{t.ledger.title}</h2>
           <p className="text-xs text-[#78897d]">
-            {totalCount} total verified transactions in database ledger.
+            {totalCount} total verified transactions in database ledger
+            {receiptStats.linkedCount > 0 && (
+              <>
+                {" "}• <span className="font-semibold text-[#2f5c40]">{receiptStats.linkedCount} linked receipts</span>
+              </>
+            )}
+            {receiptStats.pendingReviewCount > 0 && (
+              <>
+                {" "}• <span className="font-semibold text-amber-700">{receiptStats.pendingReviewCount} uncertain to review</span>
+              </>
+            )}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {receiptStats.pendingReviewCount > 0 && (
+            <button
+              onClick={() => {
+                setFocusReviewTxId(null);
+                setPickerTx(null);
+                setReceiptModalMode("queue");
+                setShowReceiptModal(true);
+              }}
+              className="py-2 px-3 bg-amber-500 text-white rounded-xl text-xs font-bold hover:bg-amber-600 transition-colors flex items-center gap-1.5 shadow-2xs"
+            >
+              <AlertTriangle className="w-4 h-4" />
+              <span>Resolve Uncertain Receipts ({receiptStats.pendingReviewCount})</span>
+            </button>
+          )}
+
           {!isAccountant && (
             <button
               onClick={() => setShowAddModal(true)}
@@ -393,11 +454,12 @@ export function TransactionsView({
               setCategoryFilter("All");
               setTypeFilter("All");
               setStatusFilter("All");
+              setReceiptFilter("All");
               onClearStatementFilter?.();
               setPage(1);
             }}
             className={`px-3 py-1.5 rounded-xl border transition-colors ${
-              selectedYear === "All" && selectedMonth === "All" && categoryFilter === "All"
+              selectedYear === "All" && selectedMonth === "All" && categoryFilter === "All" && receiptFilter === "All"
                 ? "bg-[#2f5c40] text-white border-[#2f5c40]"
                 : "bg-[#f6f8df] border-[#bfcbbd] text-[#495a4f] hover:text-[#1a1d17]"
             }`}
@@ -426,10 +488,26 @@ export function TransactionsView({
           >
             {t.ledger.thisYear}
           </button>
+          {receiptStats.pendingReviewCount > 0 && (
+            <button
+              onClick={() => {
+                setReceiptFilter(receiptFilter === "uncertain" ? "All" : "uncertain");
+                setPage(1);
+              }}
+              className={`px-3 py-1.5 rounded-xl border transition-colors flex items-center gap-1 ${
+                receiptFilter === "uncertain"
+                  ? "bg-amber-500 text-white border-amber-500"
+                  : "bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100"
+              }`}
+            >
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span>Uncertain Receipts ({receiptStats.pendingReviewCount})</span>
+            </button>
+          )}
         </div>
 
         {/* Detailed Dropdown Filters */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 pt-1 text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 pt-1 text-xs">
           <div>
             <label className="block text-[10px] font-bold text-[#78897d] uppercase mb-1">
               {t.common.category}
@@ -449,6 +527,23 @@ export function TransactionsView({
                   {c.name}
                 </option>
               ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-[#78897d] uppercase mb-1">Receipt</label>
+            <select
+              value={receiptFilter}
+              onChange={(e) => {
+                setReceiptFilter(e.target.value);
+                setPage(1);
+              }}
+              className="w-full px-2.5 py-1.5 rounded-xl border border-[#9cb19e] bg-white text-[#11140e] font-semibold shadow-2xs focus:border-[#2f5c40] focus:outline-none"
+            >
+              <option value="All" className="text-[#11140e] bg-white">All Receipts</option>
+              <option value="linked" className="text-[#11140e] bg-white">Has Receipt</option>
+              <option value="missing" className="text-[#11140e] bg-white">No Receipt</option>
+              <option value="uncertain" className="text-[#11140e] bg-white">Needs Review</option>
             </select>
           </div>
 
@@ -550,6 +645,7 @@ export function TransactionsView({
                 <th className="py-3 px-4">Description</th>
                 <th className="py-3 px-4">Category</th>
                 <th className="py-3 px-4">Statement</th>
+                <th className="py-3 px-4">Receipt</th>
                 <th className="py-3 px-4 text-right">Amount</th>
                 <th className="py-3 px-4 text-center">Status</th>
                 {!isAccountant && <th className="py-3 px-4 text-center">Actions</th>}
@@ -559,13 +655,13 @@ export function TransactionsView({
             <tbody className="divide-y divide-[#bfcbbd]/30 font-medium">
               {loading ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-[#78897d]">
+                  <td colSpan={10} className="py-12 text-center text-[#78897d]">
                     Loading transactions...
                   </td>
                 </tr>
               ) : transactions.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-[#78897d]">
+                  <td colSpan={10} className="py-12 text-center text-[#78897d]">
                     {t.ledger.noTransactions}
                   </td>
                 </tr>
@@ -642,6 +738,68 @@ export function TransactionsView({
                       ) : (
                         <span className="text-[#9cb19e]">&mdash;</span>
                       )}
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <div className="flex flex-col items-start gap-1">
+                        {tx.googleDriveUrl && tx.googleDriveFileName ? (
+                          <div className="inline-flex items-center gap-1 max-w-[185px]">
+                            <a
+                              href={tx.googleDriveUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              title={`Open Google Drive receipt: ${tx.googleDriveFileName}`}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 rounded-lg text-[10px] font-bold transition-colors truncate"
+                            >
+                              <Receipt className="w-3 h-3 shrink-0" />
+                              <span className="truncate">{tx.googleDriveFileName}</span>
+                              <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-75" />
+                            </a>
+                          </div>
+                        ) : null}
+
+                        {tx.receiptReviewStatus === "pending" ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFocusReviewTxId(tx.id);
+                              setPickerTx(null);
+                              setReceiptModalMode("queue");
+                              setShowReceiptModal(true);
+                            }}
+                            title={tx.receiptReviewReason || "Uncertain receipt match — click to review"}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-900 rounded-lg text-[10px] font-bold transition-colors"
+                          >
+                            <AlertTriangle className="w-3 h-3 shrink-0 text-amber-600" />
+                            <span>
+                              Review ({tx.receiptReviewCandidatesCount || 1})
+                            </span>
+                          </button>
+                        ) : !tx.googleDriveUrl && tx.type === "debit" && !isAccountant ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPickerTx({
+                                id: tx.id,
+                                txDate: tx.txDate,
+                                merchant: tx.merchant,
+                                description: tx.description,
+                                amountCents: Number(tx.amountCents),
+                                googleDriveUrl: tx.googleDriveUrl,
+                                googleDriveFileName: tx.googleDriveFileName,
+                              });
+                              setReceiptModalMode("picker");
+                              setShowReceiptModal(true);
+                            }}
+                            title="Manually link a receipt from Google Drive"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 border border-dashed border-[#bfcbbd] hover:border-[#2f5c40] hover:bg-[#f8fae5] text-[#78897d] hover:text-[#2f5c40] rounded-lg text-[10px] font-semibold transition-colors"
+                          >
+                            <Link2 className="w-2.5 h-2.5" />
+                            <span>Link</span>
+                          </button>
+                        ) : !tx.googleDriveUrl ? (
+                          <span className="text-[#9cb19e]">&mdash;</span>
+                        ) : null}
+                      </div>
                     </td>
                     <td
                       className={`py-3 px-4 text-right font-black whitespace-nowrap ${
@@ -1029,6 +1187,51 @@ export function TransactionsView({
                 />
               </div>
 
+              {/* Linked Google Drive Receipt */}
+              <div className="p-3 bg-[#f0f2da]/70 border border-[#9cb19e]/60 rounded-xl flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[10px] font-bold uppercase text-[#495a4f] mb-0.5">
+                    Linked Receipt (Google Drive)
+                  </div>
+                  {editingTx.googleDriveUrl && editingTx.googleDriveFileName ? (
+                    <a
+                      href={editingTx.googleDriveUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-xs font-bold text-[#2f5c40] hover:underline inline-flex items-center gap-1 max-w-full truncate"
+                    >
+                      <Receipt className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{editingTx.googleDriveFileName}</span>
+                      <ExternalLink className="w-3 h-3 shrink-0" />
+                    </a>
+                  ) : (
+                    <span className="text-xs text-[#78897d]">No receipt linked yet</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = editingTx;
+                    setEditingTx(null);
+                    setPickerTx({
+                      id: target.id,
+                      txDate: target.txDate,
+                      merchant: target.merchant,
+                      description: target.description,
+                      amountCents: Number(target.amountCents),
+                      googleDriveUrl: target.googleDriveUrl,
+                      googleDriveFileName: target.googleDriveFileName,
+                    });
+                    setReceiptModalMode("picker");
+                    setShowReceiptModal(true);
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-white border border-[#9cb19e] text-[#2f5c40] text-[11px] font-bold hover:bg-[#f8fae5] inline-flex items-center gap-1 shrink-0"
+                >
+                  <Link2 className="w-3 h-3" />
+                  <span>{editingTx.googleDriveUrl ? "Change / Unlink" : "Link Receipt"}</span>
+                </button>
+              </div>
+
               {/* Create Auto-Category Rule Panel */}
               <div className="p-3.5 bg-[#f8fae5] border border-[#9cb19e]/70 rounded-xl space-y-3">
                 <label className="flex items-center gap-2 font-bold text-[#2f5c40] cursor-pointer">
@@ -1128,6 +1331,27 @@ export function TransactionsView({
             </form>
           </div>
         </div>
+      )}
+
+      {/* Receipt Resolution & Manual Drive Picker Modal */}
+      {showReceiptModal && (
+        <ReceiptResolutionModal
+          mode={receiptModalMode}
+          pendingReviews={pendingReviews}
+          focusTransactionId={focusReviewTxId}
+          pickerTransaction={pickerTx}
+          catalogCount={receiptStats.catalogCount}
+          isAccountant={isAccountant}
+          onClose={() => {
+            setShowReceiptModal(false);
+            setFocusReviewTxId(null);
+            setPickerTx(null);
+          }}
+          onResolved={async (msg) => {
+            setActionBanner(msg);
+            await Promise.all([fetchReceiptSummary(), fetchTransactions()]);
+          }}
+        />
       )}
     </div>
   );

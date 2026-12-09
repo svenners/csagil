@@ -493,3 +493,69 @@ export const driveConnections = pgTable("drive_connections", {
   lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
+
+// 8. Indexed Google Drive Receipts Catalog & Uncertain Match Resolution Queue
+export interface ReceiptReviewCandidate {
+  driveFileId: string;
+  fileName: string;
+  driveUrl: string;
+  folderName: string;
+  docDate: string | null;
+  diffDays: number;
+  dayOffset: number;
+  extractedAmountCents: number | null;
+  isExactAmountMatch: boolean;
+  amountDiffPercent: number | null;
+  score: number;
+  matchReason: string;
+}
+
+export const receiptFiles = pgTable(
+  "receipt_files",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    driveFileId: text("drive_file_id").notNull(),
+    fileName: text("file_name").notNull(),
+    driveUrl: text("drive_url").notNull(),
+    folderName: text("folder_name").default("Receipts - Invoices").notNull(),
+    mimeType: text("mime_type"),
+    docDate: date("doc_date"),
+    extractedAmountCents: bigint("extracted_amount_cents", { mode: "number" }),
+    modifiedTime: timestamp("modified_time", { withTimezone: true }),
+    syncedAt: timestamp("synced_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_receipt_files_org").on(table.organizationId),
+    index("idx_receipt_files_org_date").on(table.organizationId, table.docDate),
+    uniqueIndex("idx_receipt_files_org_drive_id").on(table.organizationId, table.driveFileId),
+  ]
+);
+
+export const receiptMatchReviews = pgTable(
+  "receipt_match_reviews",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    transactionId: text("transaction_id")
+      .notNull()
+      .references(() => transactions.id, { onDelete: "cascade" }),
+    status: text("status").$type<"pending" | "resolved" | "dismissed">().default("pending").notNull(),
+    reason: text("reason").notNull(),
+    candidatesJson: jsonb("candidates_json").$type<ReceiptReviewCandidate[]>().default([]).notNull(),
+    resolvedDriveFileId: text("resolved_drive_file_id"),
+    resolvedBy: text("resolved_by"),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_receipt_reviews_org_status").on(table.organizationId, table.status),
+    uniqueIndex("idx_receipt_reviews_org_tx").on(table.organizationId, table.transactionId),
+  ]
+);
+
