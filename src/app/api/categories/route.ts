@@ -2,8 +2,8 @@ import { NextRequest, NextResponse, connection } from "next/server";
 import { getAuthContext, assertCanMutate } from "@/lib/auth";
 import { db } from "@/db";
 import { categories, categoryRules, transactions } from "@/db/schema";
-import { eq, and, ilike, ne, sql } from "drizzle-orm";
-import { findMatchingCategoryRule } from "@/lib/categoryRulesEngine";
+import { eq, and, ilike, ne, sql, desc } from "drizzle-orm";
+import { findMatchingCategoryRule, evaluateSingleCategoryRule, type CategoryRuleItem } from "@/lib/categoryRulesEngine";
 
 export async function GET() {
   await connection();
@@ -198,6 +198,329 @@ export async function POST(req: NextRequest) {
       }
 
       return NextResponse.json({ success: true, id: ruleId, updatedCount });
+    }
+
+    // Action 2b: Update Existing Category Rule
+    if (action === "update_rule") {
+      const {
+        id,
+        keyword,
+        matchType = "contains",
+        matchField = "all",
+        targetCategoryId,
+        applyToExisting = false,
+      } = body;
+
+      const trimmedKeyword = String(keyword || "").trim();
+      if (!id || !trimmedKeyword || !targetCategoryId) {
+        return NextResponse.json(
+          { error: "Rule ID, keyword, and target category are required." },
+          { status: 400 }
+        );
+      }
+
+      const existingRule = await db.query.categoryRules.findFirst({
+        where: and(
+          eq(categoryRules.id, id),
+          eq(categoryRules.organizationId, auth.organizationId)
+        ),
+      });
+      if (!existingRule) {
+        return NextResponse.json({ error: "Rule not found" }, { status: 404 });
+      }
+
+      const normalizedMatchType: "contains" | "exact" | "starts_with" =
+        matchType === "exact" || matchType === "starts_with" ? matchType : "contains";
+      const normalizedMatchField: "all" | "merchant" | "description" | "filename" =
+        matchField === "merchant" || matchField === "description" || matchField === "filename"
+          ? matchField
+          : "all";
+
+      await db
+        .update(categoryRules)
+        .set({
+          keyword: trimmedKeyword,
+          matchType: normalizedMatchType,
+          matchField: normalizedMatchField,
+          targetCategoryId,
+        })
+        .where(
+          and(
+            eq(categoryRules.id, id),
+            eq(categoryRules.organizationId, auth.organizationId)
+          )
+        );
+
+      let updatedCount = 0;
+      if (applyToExisting) {
+        const allTx = await db.query.transactions.findMany({
+          where: eq(transactions.organizationId, auth.organizationId),
+        });
+        const updatedRuleObj: CategoryRuleItem = {
+          id,
+          keyword: trimmedKeyword,
+          matchType: normalizedMatchType,
+          matchField: normalizedMatchField,
+          targetCategoryId,
+        };
+        for (const tx of allTx) {
+          const match = evaluateSingleCategoryRule(
+            updatedRuleObj,
+            tx.merchant,
+            tx.description,
+            tx.googleDriveFileName || ""
+          );
+          if (match.matched && tx.categoryId !== targetCategoryId) {
+            await db
+              .update(transactions)
+              .set({ categoryId: targetCategoryId, updatedAt: new Date() })
+              .where(
+                and(
+                  eq(transactions.id, tx.id),
+                  eq(transactions.organizationId, auth.organizationId)
+                )
+              );
+            updatedCount++;
+          }
+        }
+      }
+
+      return NextResponse.json({ success: true, id, updatedCount });
+    }
+
+    // Action 2c: Preview an Individual Rule (identify transactions & overlapping rules before applying)
+    if (action === "preview_rule") {
+      const { ruleId, keyword, matchType, matchField, targetCategoryId } = body;
+
+      let ruleToEval: CategoryRuleItem | null = null;
+      if (ruleId) {
+        const dbRule = await db.query.categoryRules.findFirst({
+          where: and(
+            eq(categoryRules.id, ruleId),
+            eq(categoryRules.organizationId, auth.organizationId)
+          ),
+        });
+        if (!dbRule) {
+          return NextResponse.json({ error: "Rule not found" }, { status: 404 });
+        }
+        ruleToEval = {
+          id: dbRule.id,
+          keyword: keyword !== undefined ? String(keyword).trim() : dbRule.keyword,
+          matchType:
+            matchType === "exact" || matchType === "starts_with" || matchType === "contains"
+              ? matchType
+              : dbRule.matchType,
+          matchField:
+            matchField === "all" ||
+            matchField === "merchant" ||
+            matchField === "description" ||
+            matchField === "filename"
+              ? matchField
+              : dbRule.matchField,
+          targetCategoryId: targetCategoryId || dbRule.targetCategoryId,
+        };
+      } else if (keyword && targetCategoryId) {
+        ruleToEval = {
+          id: "preview-draft",
+          keyword: String(keyword).trim(),
+          matchType:
+            matchType === "exact" || matchType === "starts_with" ? matchType : "contains",
+          matchField:
+            matchField === "merchant" || matchField === "description" || matchField === "filename"
+              ? matchField
+              : "all",
+          targetCategoryId,
+        };
+      }
+
+      if (!ruleToEval || !ruleToEval.keyword || !ruleToEval.targetCategoryId) {
+        return NextResponse.json(
+          { error: "Provide ruleId or keyword + targetCategoryId to preview." },
+          { status: 400 }
+        );
+      }
+
+      const [orgCats, allRules, allTx] = await Promise.all([
+        db.query.categories.findMany({
+          where: eq(categories.organizationId, auth.organizationId),
+        }),
+        db.query.categoryRules.findMany({
+          where: eq(categoryRules.organizationId, auth.organizationId),
+          orderBy: (r, { asc }) => [asc(r.priority)],
+        }),
+        db.query.transactions.findMany({
+          where: eq(transactions.organizationId, auth.organizationId),
+          orderBy: [desc(transactions.txDate)],
+        }),
+      ]);
+
+      const catNameMap = new Map(orgCats.map((c) => [c.id, c.name]));
+      const targetCategoryName = catNameMap.get(ruleToEval.targetCategoryId) || "Unknown";
+
+      const otherRules: CategoryRuleItem[] = allRules
+        .filter((r) => r.id !== ruleToEval!.id)
+        .map((r) => ({
+          id: r.id,
+          keyword: r.keyword,
+          matchType: r.matchType,
+          matchField: r.matchField,
+          targetCategoryId: r.targetCategoryId,
+        }));
+
+      let totalMatched = 0;
+      let alreadyAssignedCount = 0;
+      const toChange: Array<{
+        id: string;
+        txDate: string;
+        merchant: string;
+        description: string;
+        amountCents: number;
+        matchedField: string | null;
+        currentCategoryId: string | null;
+        currentCategoryName: string;
+        targetCategoryId: string;
+        targetCategoryName: string;
+        overlappingRules: Array<{ id: string; keyword: string; targetCategoryName: string }>;
+      }> = [];
+
+      const overlappingRuleMap = new Map<
+        string,
+        { id: string; keyword: string; targetCategoryName: string; count: number }
+      >();
+
+      for (const tx of allTx) {
+        const res = evaluateSingleCategoryRule(
+          ruleToEval,
+          tx.merchant,
+          tx.description,
+          tx.googleDriveFileName || ""
+        );
+        if (!res.matched) continue;
+        totalMatched++;
+
+        if (tx.categoryId === ruleToEval.targetCategoryId) {
+          alreadyAssignedCount++;
+          continue;
+        }
+
+        const overlappingForTx: Array<{ id: string; keyword: string; targetCategoryName: string }> = [];
+        for (const other of otherRules) {
+          if (
+            evaluateSingleCategoryRule(
+              other,
+              tx.merchant,
+              tx.description,
+              tx.googleDriveFileName || ""
+            ).matched
+          ) {
+            const otherCatName = catNameMap.get(other.targetCategoryId) || "Unknown";
+            overlappingForTx.push({
+              id: other.id,
+              keyword: other.keyword,
+              targetCategoryName: otherCatName,
+            });
+            const prev = overlappingRuleMap.get(other.id);
+            if (prev) prev.count++;
+            else {
+              overlappingRuleMap.set(other.id, {
+                id: other.id,
+                keyword: other.keyword,
+                targetCategoryName: otherCatName,
+                count: 1,
+              });
+            }
+          }
+        }
+
+        toChange.push({
+          id: tx.id,
+          txDate: tx.txDate,
+          merchant: tx.merchant,
+          description: tx.description,
+          amountCents: Number(tx.amountCents),
+          matchedField: res.matchedField,
+          currentCategoryId: tx.categoryId,
+          currentCategoryName: tx.categoryId
+            ? catNameMap.get(tx.categoryId) || "Unknown"
+            : "Unassigned",
+          targetCategoryId: ruleToEval.targetCategoryId,
+          targetCategoryName,
+          overlappingRules: overlappingForTx,
+        });
+      }
+
+      return NextResponse.json({
+        success: true,
+        rule: {
+          ...ruleToEval,
+          targetCategoryName,
+        },
+        totalMatched,
+        alreadyAssignedCount,
+        toChangeCount: toChange.length,
+        toChange,
+        overlappingRulesSummary: Array.from(overlappingRuleMap.values()),
+      });
+    }
+
+    // Action 2d: Run / Apply an Individual Rule Against the Database
+    if (action === "apply_single_rule") {
+      const { ruleId, transactionIds } = body;
+      if (!ruleId) {
+        return NextResponse.json({ error: "ruleId is required." }, { status: 400 });
+      }
+
+      const dbRule = await db.query.categoryRules.findFirst({
+        where: and(
+          eq(categoryRules.id, ruleId),
+          eq(categoryRules.organizationId, auth.organizationId)
+        ),
+      });
+      if (!dbRule) {
+        return NextResponse.json({ error: "Rule not found" }, { status: 404 });
+      }
+
+      const allowedTxIds =
+        Array.isArray(transactionIds) && transactionIds.length > 0
+          ? new Set<string>(transactionIds.map(String))
+          : null;
+
+      const allTx = await db.query.transactions.findMany({
+        where: eq(transactions.organizationId, auth.organizationId),
+      });
+
+      const ruleObj: CategoryRuleItem = {
+        id: dbRule.id,
+        keyword: dbRule.keyword,
+        matchType: dbRule.matchType,
+        matchField: dbRule.matchField,
+        targetCategoryId: dbRule.targetCategoryId,
+      };
+
+      let updatedCount = 0;
+      for (const tx of allTx) {
+        if (allowedTxIds && !allowedTxIds.has(tx.id)) continue;
+        const match = evaluateSingleCategoryRule(
+          ruleObj,
+          tx.merchant,
+          tx.description,
+          tx.googleDriveFileName || ""
+        );
+        if (match.matched && tx.categoryId !== dbRule.targetCategoryId) {
+          await db
+            .update(transactions)
+            .set({ categoryId: dbRule.targetCategoryId, updatedAt: new Date() })
+            .where(
+              and(
+                eq(transactions.id, tx.id),
+                eq(transactions.organizationId, auth.organizationId)
+              )
+            );
+          updatedCount++;
+        }
+      }
+
+      return NextResponse.json({ success: true, updatedCount });
     }
 
     // Action 3: Batch Apply All Active Rules

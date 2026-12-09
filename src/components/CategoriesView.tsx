@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { Tag, Zap, Plus, Trash2, CheckCircle2, Play, AlertCircle, RefreshCw, Pencil, ArrowRight } from "lucide-react";
+import { Tag, Zap, Plus, Trash2, CheckCircle2, Play, AlertCircle, RefreshCw, Pencil, ArrowRight, X, AlertTriangle } from "lucide-react";
 import { useLanguage } from "@/lib/LanguageContext";
 
 interface Category {
@@ -23,6 +23,41 @@ interface CategoryRule {
   matchField: string;
   targetCategoryId: string;
   priority?: number;
+}
+
+interface RulePreviewTransaction {
+  id: string;
+  txDate: string;
+  merchant: string;
+  description: string;
+  amountCents: number;
+  matchedField: string | null;
+  currentCategoryId: string | null;
+  currentCategoryName: string;
+  targetCategoryId: string;
+  targetCategoryName: string;
+  overlappingRules: Array<{ id: string; keyword: string; targetCategoryName: string }>;
+}
+
+interface RulePreviewData {
+  rule: {
+    id: string;
+    keyword: string;
+    matchType: string;
+    matchField: string;
+    targetCategoryId: string;
+    targetCategoryName: string;
+  };
+  totalMatched: number;
+  alreadyAssignedCount: number;
+  toChangeCount: number;
+  toChange: RulePreviewTransaction[];
+  overlappingRulesSummary: Array<{
+    id: string;
+    keyword: string;
+    targetCategoryName: string;
+    count: number;
+  }>;
 }
 
 interface CategoriesViewProps {
@@ -60,13 +95,19 @@ export function CategoriesView({
   const [showCategoryModal, setShowCategoryModal] = useState(false);
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
   const [showRuleModal, setShowRuleModal] = useState(false);
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
+
+  // Rule preview & individual run modal state
+  const [previewData, setPreviewData] = useState<RulePreviewData | null>(null);
+  const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
+  const [selectedPreviewTxIds, setSelectedPreviewTxIds] = useState<string[]>([]);
 
   // Category form (create & edit)
   const [catName, setCatName] = useState("");
   const [catBudget, setCatBudget] = useState("");
   const [selectedColorIndex, setSelectedColorIndex] = useState(0);
 
-  // New Rule form
+  // Rule form (create & edit)
   const [ruleKeyword, setRuleKeyword] = useState("");
   const [ruleField, setRuleField] = useState("all");
   const [ruleType, setRuleType] = useState("contains");
@@ -203,7 +244,31 @@ export function CategoriesView({
     }
   };
 
-  const handleCreateRule = async (e: React.FormEvent) => {
+  const openNewRuleModal = () => {
+    setEditingRuleId(null);
+    setRuleKeyword("");
+    setRuleField("all");
+    setRuleType("contains");
+    setRuleTargetCat(categoriesList[0]?.id || "");
+    setRuleApplyExisting(true);
+    setErrorMsg("");
+    setShowRuleModal(true);
+  };
+
+  const openEditRuleModal = (rule: CategoryRule) => {
+    setEditingRuleId(rule.id);
+    setRuleKeyword(rule.keyword);
+    setRuleField(rule.matchField || "all");
+    setRuleType(
+      rule.matchType === "exact" || rule.matchType === "starts_with" ? rule.matchType : "contains"
+    );
+    setRuleTargetCat(rule.targetCategoryId || categoriesList[0]?.id || "");
+    setRuleApplyExisting(false);
+    setErrorMsg("");
+    setShowRuleModal(true);
+  };
+
+  const handleSaveRule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!ruleKeyword.trim() || !ruleTargetCat) return;
 
@@ -215,7 +280,8 @@ export function CategoriesView({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: "create_rule",
+          action: editingRuleId ? "update_rule" : "create_rule",
+          id: editingRuleId || undefined,
           keyword: ruleKeyword.trim(),
           matchField: ruleField,
           matchType: ruleType,
@@ -226,20 +292,80 @@ export function CategoriesView({
 
       const data = await res.json();
       if (!res.ok || !data.success) {
-        throw new Error(data.error || "Failed to create rule");
+        throw new Error(data.error || "Failed to save rule");
       }
 
       setRuleKeyword("");
+      setEditingRuleId(null);
       setShowRuleModal(false);
       setSuccessMsg(
-        data.updatedCount !== undefined
-          ? `${t.common.success} (${data.updatedCount} transactions categorized)`
+        data.updatedCount > 0
+          ? `${editingRuleId ? "Rule updated" : "Rule created"} (${data.updatedCount} transactions categorized).`
+          : editingRuleId
+          ? "Category rule updated."
           : t.common.success
       );
       setTimeout(() => setSuccessMsg(""), 4000);
       fetchCategoriesAndRules();
     } catch (err: any) {
-      setErrorMsg(err.message || "Error creating rule");
+      setErrorMsg(err.message || "Error saving rule");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handlePreviewRule = async (ruleId: string) => {
+    try {
+      setPreviewLoadingId(ruleId);
+      setErrorMsg("");
+      const res = await fetch("/api/categories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "preview_rule", ruleId }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to preview rule");
+      }
+      setPreviewData(data);
+      setSelectedPreviewTxIds((data.toChange || []).map((tx: RulePreviewTransaction) => tx.id));
+    } catch (err: any) {
+      setErrorMsg(err.message || "Error previewing rule");
+    } finally {
+      setPreviewLoadingId(null);
+    }
+  };
+
+  const handleApplySingleRule = async () => {
+    if (!previewData || isAccountant) return;
+    if (selectedPreviewTxIds.length === 0) return;
+
+    try {
+      setSubmitting(true);
+      setErrorMsg("");
+      const res = await fetch("/api/categories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "apply_single_rule",
+          ruleId: previewData.rule.id,
+          transactionIds: selectedPreviewTxIds,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to apply rule");
+      }
+      const appliedRuleKw = previewData.rule.keyword;
+      setPreviewData(null);
+      setSelectedPreviewTxIds([]);
+      setSuccessMsg(
+        `Applied rule "${appliedRuleKw}" to ${data.updatedCount || 0} transaction${data.updatedCount === 1 ? "" : "s"}.`
+      );
+      setTimeout(() => setSuccessMsg(""), 5000);
+      fetchCategoriesAndRules();
+    } catch (err: any) {
+      setErrorMsg(err.message || "Error applying rule");
     } finally {
       setSubmitting(false);
     }
@@ -496,7 +622,7 @@ export function CategoriesView({
                     {t.rules.applyAll}
                   </button>
                   <button
-                    onClick={() => setShowRuleModal(true)}
+                    onClick={openNewRuleModal}
                     className="flex items-center gap-2 px-4 py-2 bg-[#2f5c40] hover:bg-[#234530] text-white text-xs font-bold rounded-xl shadow-xs transition-colors"
                   >
                     <Plus className="w-4 h-4" />
@@ -529,10 +655,11 @@ export function CategoriesView({
                   <tbody className="divide-y divide-[#f0f4eb]">
                     {rulesList.map((rule) => {
                       const targetCat = getCategoryById(rule.targetCategoryId);
+                      const isPreviewing = previewLoadingId === rule.id;
                       return (
                         <tr key={rule.id} className="hover:bg-[#fbfcf7] transition-colors">
                           <td className="p-3.5 font-mono font-bold text-[#1e2d24]">
-                            "{rule.keyword}"
+                            &ldquo;{rule.keyword}&rdquo;
                           </td>
                           <td className="p-3.5 capitalize text-[#4a5e51]">
                             {t.rules.fields[rule.matchField as keyof typeof t.rules.fields] || rule.matchField}
@@ -561,15 +688,33 @@ export function CategoriesView({
                               <span className="text-zinc-400 italic">Orphan ({rule.targetCategoryId})</span>
                             )}
                           </td>
-                          <td className="p-3.5 text-right">
+                          <td className="p-3.5 text-right whitespace-nowrap">
                             {!isAccountant && (
-                              <button
-                                onClick={() => handleDeleteRule(rule.id)}
-                                className="p-1.5 text-zinc-400 hover:text-rose-600 transition-colors"
-                                title={t.common.delete}
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  onClick={() => handlePreviewRule(rule.id)}
+                                  disabled={isPreviewing || submitting}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#f0f4eb] hover:bg-[#e2ead8] border border-[#9cb19e]/70 text-[#2f5c40] text-[11px] font-bold transition-colors disabled:opacity-50"
+                                  title="Preview matching transactions and run this rule"
+                                >
+                                  <Play className="w-3 h-3" />
+                                  <span>{isPreviewing ? "Scanning..." : "Run Rule"}</span>
+                                </button>
+                                <button
+                                  onClick={() => openEditRuleModal(rule)}
+                                  className="p-1.5 text-zinc-400 hover:text-[#2f5c40] transition-colors"
+                                  title="Edit rule"
+                                >
+                                  <Pencil className="w-4 h-4" />
+                                </button>
+                                <button
+                                  onClick={() => handleDeleteRule(rule.id)}
+                                  className="p-1.5 text-zinc-400 hover:text-rose-600 transition-colors"
+                                  title={t.common.delete}
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
                             )}
                           </td>
                         </tr>
@@ -683,12 +828,14 @@ export function CategoriesView({
         </div>
       )}
 
-      {/* MODAL: CREATE RULE */}
+      {/* MODAL: CREATE / EDIT RULE */}
       {showRuleModal && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 space-y-5 border border-[#e2e8dc]">
-            <h2 className="text-lg font-black text-[#1e2d24]">{t.rules.newRule}</h2>
-            <form onSubmit={handleCreateRule} className="space-y-4">
+            <h2 className="text-lg font-black text-[#1e2d24]">
+              {editingRuleId ? "Edit Category Rule" : t.rules.newRule}
+            </h2>
+            <form onSubmit={handleSaveRule} className="space-y-4">
               <div>
                 <label className="block text-xs font-bold text-[#4a5e51] mb-1">
                   {t.rules.keyword} *
@@ -732,7 +879,6 @@ export function CategoriesView({
                     <option value="contains" className="text-[#11140e] bg-white">{t.rules.types.contains}</option>
                     <option value="exact" className="text-[#11140e] bg-white">{t.rules.types.exact}</option>
                     <option value="starts_with" className="text-[#11140e] bg-white">{t.rules.types.starts_with}</option>
-                    <option value="regex" className="text-[#11140e] bg-white">{t.rules.types.regex}</option>
                   </select>
                 </div>
               </div>
@@ -771,7 +917,10 @@ export function CategoriesView({
               <div className="flex items-center justify-end gap-3 pt-3">
                 <button
                   type="button"
-                  onClick={() => setShowRuleModal(false)}
+                  onClick={() => {
+                    setShowRuleModal(false);
+                    setEditingRuleId(null);
+                  }}
                   className="px-4 py-2 text-xs font-bold text-[#4a5e51] hover:text-[#1e2d24]"
                 >
                   {t.common.cancel}
@@ -785,6 +934,247 @@ export function CategoriesView({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: PREVIEW & RUN INDIVIDUAL RULE */}
+      {previewData && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[#f8fae5] rounded-2xl border border-[#9cb19e] shadow-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+            {/* Header */}
+            <div className="px-6 py-4 bg-white border-b border-[#bfcbbd] flex items-center justify-between gap-4">
+              <div>
+                <h2 className="text-base font-black text-[#1e2d24] flex items-center gap-2">
+                  <Play className="w-4 h-4 text-[#2f5c40]" />
+                  <span>
+                    Run Rule &ldquo;{previewData.rule.keyword}&rdquo;
+                  </span>
+                </h2>
+                <p className="text-xs text-[#4a5e51] mt-0.5">
+                  Match <span className="font-bold">{previewData.rule.matchType}</span> in{" "}
+                  <span className="font-bold">{previewData.rule.matchField}</span> &rarr;{" "}
+                  <span className="font-bold text-[#2f5c40]">
+                    {previewData.rule.targetCategoryName}
+                  </span>
+                </p>
+              </div>
+              <button
+                onClick={() => setPreviewData(null)}
+                className="p-2 rounded-xl text-[#4a5e51] hover:bg-[#f0f2da]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              {/* Summary stats */}
+              <div className="grid grid-cols-3 gap-3 text-xs">
+                <div className="bg-white rounded-xl border border-[#bfcbbd] p-3">
+                  <div className="text-[10px] font-bold uppercase text-[#78897d]">
+                    Total Matched
+                  </div>
+                  <div className="text-lg font-black text-[#1a1d17]">
+                    {previewData.totalMatched}
+                  </div>
+                </div>
+                <div className="bg-white rounded-xl border border-amber-300 p-3">
+                  <div className="text-[10px] font-bold uppercase text-amber-800">
+                    Will Be Changed
+                  </div>
+                  <div className="text-lg font-black text-amber-700">
+                    {previewData.toChangeCount}
+                  </div>
+                </div>
+                <div className="bg-white rounded-xl border border-emerald-200 p-3">
+                  <div className="text-[10px] font-bold uppercase text-emerald-700">
+                    Already Assigned
+                  </div>
+                  <div className="text-lg font-black text-emerald-700">
+                    {previewData.alreadyAssignedCount}
+                  </div>
+                </div>
+              </div>
+
+              {/* Overlapping rules warning (helps identify rules that may conflict or need editing) */}
+              {previewData.overlappingRulesSummary.length > 0 && (
+                <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-xl space-y-2 text-xs">
+                  <div className="flex items-center gap-2 font-bold text-amber-900">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>
+                      Other rules also match some of these transactions (review if any rule should be edited):
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {previewData.overlappingRulesSummary.map((ov) => {
+                      const matchingRuleObj = rulesList.find((r) => r.id === ov.id);
+                      return (
+                        <div
+                          key={ov.id}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-amber-200 text-[11px] font-semibold text-amber-950"
+                        >
+                          <span className="font-mono font-bold">&ldquo;{ov.keyword}&rdquo;</span>
+                          <span className="text-[#4a5e51]">&rarr; {ov.targetCategoryName}</span>
+                          <span className="text-amber-700">({ov.count})</span>
+                          {matchingRuleObj && !isAccountant && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPreviewData(null);
+                                openEditRuleModal(matchingRuleObj);
+                              }}
+                              className="ml-1 px-1.5 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 text-[10px] font-bold"
+                            >
+                              Edit
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Transactions to change table */}
+              {previewData.toChange.length === 0 ? (
+                <div className="bg-white rounded-2xl border border-[#bfcbbd] p-8 text-center space-y-1">
+                  <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
+                  <div className="font-bold text-sm text-[#1a1d17]">
+                    No transactions need changing
+                  </div>
+                  <p className="text-xs text-[#4a5e51]">
+                    {previewData.totalMatched === 0
+                      ? "No transactions in the database currently match this rule."
+                      : `All ${previewData.alreadyAssignedCount} matching transactions are already assigned to "${previewData.rule.targetCategoryName}".`}
+                  </p>
+                </div>
+              ) : (
+                <div className="bg-white rounded-2xl border border-[#bfcbbd] overflow-hidden">
+                  <div className="px-4 py-2.5 bg-[#f0f2da] border-b border-[#bfcbbd] flex items-center justify-between text-xs">
+                    <label className="flex items-center gap-2 font-bold text-[#1e2d24] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={selectedPreviewTxIds.length === previewData.toChange.length}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setSelectedPreviewTxIds(previewData.toChange.map((tx) => tx.id));
+                          } else {
+                            setSelectedPreviewTxIds([]);
+                          }
+                        }}
+                        className="w-4 h-4 rounded accent-[#2f5c40]"
+                      />
+                      <span>
+                        Select transactions to update ({selectedPreviewTxIds.length} of{" "}
+                        {previewData.toChange.length} selected)
+                      </span>
+                    </label>
+                  </div>
+
+                  <div className="overflow-x-auto max-h-[42vh]">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-[#f8fae5] text-[#495a4f] font-bold uppercase text-[10px] border-b border-[#bfcbbd]/60 sticky top-0">
+                        <tr>
+                          <th className="py-2.5 px-3 w-8"></th>
+                          <th className="py-2.5 px-3">Date</th>
+                          <th className="py-2.5 px-3">Merchant / Description</th>
+                          <th className="py-2.5 px-3">Matched In</th>
+                          <th className="py-2.5 px-3 text-right">Amount</th>
+                          <th className="py-2.5 px-3">Category Change</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#f0f4eb]">
+                        {previewData.toChange.map((tx) => {
+                          const checked = selectedPreviewTxIds.includes(tx.id);
+                          return (
+                            <tr
+                              key={tx.id}
+                              className={`hover:bg-[#f8fae5]/50 ${checked ? "" : "opacity-55"}`}
+                            >
+                              <td className="py-2.5 px-3">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(e) => {
+                                    if (e.target.checked) {
+                                      setSelectedPreviewTxIds((prev) => [...prev, tx.id]);
+                                    } else {
+                                      setSelectedPreviewTxIds((prev) =>
+                                        prev.filter((id) => id !== tx.id)
+                                      );
+                                    }
+                                  }}
+                                  className="w-3.5 h-3.5 rounded accent-[#2f5c40]"
+                                />
+                              </td>
+                              <td className="py-2.5 px-3 whitespace-nowrap text-[#4a5e51]">
+                                {tx.txDate}
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <div className="font-bold text-[#1a1d17]">{tx.merchant}</div>
+                                <div className="text-[11px] text-[#4a5e51] truncate max-w-xs">
+                                  {tx.description}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                <span className="px-2 py-0.5 rounded bg-zinc-100 text-zinc-700 text-[10px] font-bold uppercase">
+                                  {tx.matchedField || "all"}
+                                </span>
+                              </td>
+                              <td
+                                className={`py-2.5 px-3 text-right font-bold whitespace-nowrap ${
+                                  tx.amountCents >= 0 ? "text-emerald-700" : "text-rose-700"
+                                }`}
+                              >
+                                {formatMoney(tx.amountCents)}
+                              </td>
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5 text-[11px]">
+                                  <span className="px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-700 font-semibold">
+                                    {tx.currentCategoryName}
+                                  </span>
+                                  <ArrowRight className="w-3 h-3 text-[#2f5c40]" />
+                                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 font-bold">
+                                    {tx.targetCategoryName}
+                                  </span>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="px-6 py-3.5 bg-white border-t border-[#bfcbbd] flex items-center justify-end gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setPreviewData(null)}
+                className="px-4 py-2 rounded-xl border border-[#bfcbbd] font-bold text-[#4a5e51] hover:bg-gray-50"
+              >
+                Cancel
+              </button>
+              {previewData.toChange.length > 0 && !isAccountant && (
+                <button
+                  type="button"
+                  onClick={handleApplySingleRule}
+                  disabled={submitting || selectedPreviewTxIds.length === 0}
+                  className="px-4 py-2 rounded-xl bg-[#2f5c40] hover:bg-[#1f3e2b] text-white font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  <span>
+                    {submitting
+                      ? "Applying..."
+                      : `Apply to ${selectedPreviewTxIds.length} Transaction${selectedPreviewTxIds.length === 1 ? "" : "s"}`}
+                  </span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
