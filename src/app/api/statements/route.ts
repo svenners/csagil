@@ -417,6 +417,7 @@ export async function POST(req: NextRequest) {
         dateTo,
         openingBalanceCents: parsed.openingBalanceCents ?? null,
         closingBalanceCents: parsed.closingBalanceCents ?? null,
+        isScannedPdf: Boolean(parsed.isScannedPdf),
         items: auditItems,
         totalParsed: auditItems.length,
         duplicateCount: auditItems.filter((i) => i.isDuplicate).length,
@@ -559,6 +560,86 @@ export async function POST(req: NextRequest) {
         statementId: stmtId,
         importedCount: itemsToImport.length,
         linkedCount: linkedTransactionIds.length,
+      });
+    }
+
+    // ACTION 3: Attach & archive an uploaded statement file directly onto an existing tracked statement (ideal for scanned/image PDFs)
+    if (action === "attach_to_statement") {
+      const targetStatementId = (formData.get("targetStatementId") as string) || "";
+      if (!targetStatementId) {
+        return NextResponse.json(
+          { error: "Please select an existing tracked statement to sync this file to." },
+          { status: 400 }
+        );
+      }
+
+      const existingStmt = await db.query.statements.findFirst({
+        where: and(
+          eq(statements.id, targetStatementId),
+          eq(statements.organizationId, auth.organizationId)
+        ),
+      });
+
+      if (!existingStmt) {
+        return NextResponse.json({ error: "Target statement not found." }, { status: 404 });
+      }
+
+      const fileName = (formData.get("fileName") as string) || file?.name || existingStmt.fileName;
+      const fileSizeBytes = parseInt(
+        (formData.get("fileSizeBytes") as string) || String(file?.size || 0),
+        10
+      );
+      const fileType = ((formData.get("fileType") as string) || "PDF").toUpperCase() as any;
+      const sha256 = (formData.get("sha256") as string) || existingStmt.sha256;
+      const accountNameInput = (formData.get("accountName") as string) || "";
+      const accountName =
+        accountNameInput && accountNameInput !== "Bank Account"
+          ? normalizeAccountGroup(accountNameInput)
+          : existingStmt.accountName;
+
+      const openingRaw = formData.get("openingBalanceCents") as string | null;
+      const closingRaw = formData.get("closingBalanceCents") as string | null;
+      const openingBalanceCents =
+        openingRaw !== null && openingRaw !== "" && !isNaN(Number(openingRaw))
+          ? Math.round(Number(openingRaw))
+          : existingStmt.openingBalanceCents;
+      const closingBalanceCents =
+        closingRaw !== null && closingRaw !== "" && !isNaN(Number(closingRaw))
+          ? Math.round(Number(closingRaw))
+          : existingStmt.closingBalanceCents;
+
+      let fileContentBase64: string | null = existingStmt.fileContentBase64;
+      if (file && file.size > 0 && file.size <= MAX_ARCHIVE_BYTES) {
+        const buf = Buffer.from(await file.arrayBuffer());
+        fileContentBase64 = buf.toString("base64");
+      }
+
+      await db
+        .update(statements)
+        .set({
+          fileName,
+          fileType,
+          fileSizeBytes,
+          sha256,
+          source: "Manual",
+          status: "Synced",
+          accountName,
+          openingBalanceCents,
+          closingBalanceCents,
+          fileContentBase64,
+        })
+        .where(
+          and(
+            eq(statements.id, targetStatementId),
+            eq(statements.organizationId, auth.organizationId)
+          )
+        );
+
+      return NextResponse.json({
+        success: true,
+        statementId: targetStatementId,
+        fileName,
+        linkedCount: existingStmt.importedCount,
       });
     }
 

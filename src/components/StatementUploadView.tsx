@@ -90,6 +90,8 @@ export function StatementUploadView({
   const [syncingLegacy, setSyncingLegacy] = useState(false);
   const [parsedData, setParsedData] = useState<any | null>(null);
   const [linkDuplicates, setLinkDuplicates] = useState(true);
+  const [attachToExisting, setAttachToExisting] = useState(false);
+  const [targetStatementId, setTargetStatementId] = useState("");
   const [previewAccountName, setPreviewAccountName] = useState("");
   const [previewOpeningInput, setPreviewOpeningInput] = useState("");
   const [previewClosingInput, setPreviewClosingInput] = useState("");
@@ -97,6 +99,54 @@ export function StatementUploadView({
     text: string;
     type: "success" | "error" | "info";
   } | null>(null);
+
+  const guessTargetStatementId = (fileName: string, list: StatementRecord[]): string => {
+    if (!list.length) return "";
+    // Match YYYYMM (e.g. 202610) or YYYY-MM / YYYY_MM
+    const ymCompact = fileName.match(/\b(20\d{2})[-_\s]?(0[1-9]|1[0-2])\b/);
+    let targetYm = ymCompact ? `${ymCompact[1]}-${ymCompact[2]}` : "";
+
+    if (!targetYm) {
+      const monthNames: Record<string, string> = {
+        jan: "01", feb: "02", fev: "02", mar: "03", apr: "04", abr: "04",
+        may: "05", mai: "05", jun: "06", jul: "07", aug: "08", ago: "08",
+        sep: "09", set: "09", oct: "10", out: "10", nov: "11", dec: "12", dez: "12",
+      };
+      const lower = fileName.toLowerCase();
+      const yearMatch = lower.match(/\b(20\d{2})\b/);
+      if (yearMatch) {
+        for (const [k, mm] of Object.entries(monthNames)) {
+          if (new RegExp(`\\b${k}`).test(lower)) {
+            targetYm = `${yearMatch[1]}-${mm}`;
+            break;
+          }
+        }
+      }
+    }
+
+    if (targetYm) {
+      // Prefer Legacy Sync statement for that exact month
+      const legacyMatch = list.find(
+        (s) =>
+          s.source === "Legacy Sync" &&
+          (s.dateFrom?.startsWith(targetYm) ||
+            s.dateTo?.startsWith(targetYm) ||
+            s.fileName.includes(targetYm))
+      );
+      if (legacyMatch) return legacyMatch.id;
+
+      const anyMatch = list.find(
+        (s) =>
+          s.dateFrom?.startsWith(targetYm) ||
+          s.dateTo?.startsWith(targetYm) ||
+          s.fileName.includes(targetYm)
+      );
+      if (anyMatch) return anyMatch.id;
+    }
+
+    const firstLegacy = list.find((s) => s.source === "Legacy Sync");
+    return firstLegacy?.id || list[0]?.id || "";
+  };
 
   // Edit Balance Modal state
   const [editingStmt, setEditingStmt] = useState<StatementRecord | null>(null);
@@ -192,6 +242,9 @@ export function StatementUploadView({
         setPreviewOpeningInput(centsToInputValue(json.openingBalanceCents));
         setPreviewClosingInput(centsToInputValue(json.closingBalanceCents));
         setLinkDuplicates(json.duplicateCount > 0);
+        const guessedId = guessTargetStatementId(json.fileName || file.name, statements);
+        setTargetStatementId(guessedId);
+        setAttachToExisting(json.totalParsed === 0 && Boolean(guessedId));
       } else {
         const err = await res.json();
         setFeedbackBanner({ text: `Parse error: ${err.error}`, type: "error" });
@@ -213,6 +266,56 @@ export function StatementUploadView({
 
   const handleConfirmImport = async () => {
     if (!parsedData) return;
+
+    // Mode A: Attach & archive file directly onto an existing tracked statement (e.g. scanned/image PDF)
+    if (attachToExisting && targetStatementId) {
+      try {
+        setImporting(true);
+        setFeedbackBanner(null);
+        const formData = new FormData();
+        formData.append("action", "attach_to_statement");
+        formData.append("targetStatementId", targetStatementId);
+        if (selectedFile) {
+          formData.append("file", selectedFile);
+        }
+        formData.append("fileName", parsedData.fileName);
+        formData.append("fileSizeBytes", String(parsedData.fileSizeBytes || 0));
+        formData.append("fileType", parsedData.fileType || "PDF");
+        if (parsedData.sha256) formData.append("sha256", parsedData.sha256);
+        if (previewAccountName) formData.append("accountName", previewAccountName);
+
+        const openingCents = parseInputToCents(previewOpeningInput);
+        const closingCents = parseInputToCents(previewClosingInput);
+        if (openingCents !== null) formData.append("openingBalanceCents", String(openingCents));
+        if (closingCents !== null) formData.append("closingBalanceCents", String(closingCents));
+
+        const res = await fetch("/api/statements", {
+          method: "POST",
+          body: formData,
+        });
+        const json = await res.json();
+        if (res.ok) {
+          setFeedbackBanner({
+            text: `File "${parsedData.fileName}" archived & synced with ${json.linkedCount} existing ledger transactions!`,
+            type: "success",
+          });
+          setParsedData(null);
+          setSelectedFile(null);
+          setAttachToExisting(false);
+          setShowUploadBox(false);
+          await fetchTrackerData();
+        } else {
+          setFeedbackBanner({ text: `Sync error: ${json.error}`, type: "error" });
+        }
+      } catch (e: any) {
+        setFeedbackBanner({ text: `Sync error: ${e.message}`, type: "error" });
+      } finally {
+        setImporting(false);
+      }
+      return;
+    }
+
+    // Mode B: Import new items and/or link matched existing duplicate rows
     const selectedNewItems = parsedData.items.filter((i: any) => i.selected);
     const linkedTxIds = linkDuplicates
       ? parsedData.items
@@ -222,7 +325,7 @@ export function StatementUploadView({
 
     if (selectedNewItems.length === 0 && linkedTxIds.length === 0) {
       setFeedbackBanner({
-        text: "Select at least one new entry to import or keep 'Sync matched existing transactions' enabled.",
+        text: "Select at least one new entry to import, link matched transactions, or attach this file to an existing tracked statement.",
         type: "error",
       });
       return;
@@ -590,11 +693,19 @@ export function StatementUploadView({
               </button>
               <button
                 onClick={handleConfirmImport}
-                disabled={importing || isAccountant || (selectedNewCount === 0 && (!linkDuplicates || matchedLinkableCount === 0))}
+                disabled={
+                  importing ||
+                  isAccountant ||
+                  (attachToExisting
+                    ? !targetStatementId
+                    : selectedNewCount === 0 && (!linkDuplicates || matchedLinkableCount === 0))
+                }
                 className="px-4 py-1.5 bg-[#2f5c40] text-white rounded-xl text-xs font-bold hover:bg-[#1f3e2b] shadow-2xs disabled:opacity-50"
               >
                 {importing
                   ? "Saving..."
+                  : attachToExisting
+                  ? "Sync & Archive File to Selected Statement"
                   : selectedNewCount === 0 && linkDuplicates && matchedLinkableCount > 0
                   ? `Sync Statement & Link ${matchedLinkableCount} Existing Tx`
                   : linkDuplicates && matchedLinkableCount > 0
@@ -613,6 +724,56 @@ export function StatementUploadView({
                 <strong>{parsedData.existingFileMatch.fileName}</strong> on{" "}
                 {String(parsedData.existingFileMatch.uploadedAt).slice(0, 10)}.
               </span>
+            </div>
+          )}
+
+          {/* Sync & Link directly onto an Existing Tracked Statement (auto-enabled for scanned/image PDFs with 0 parsed rows) */}
+          {statements.length > 0 && (
+            <div
+              className={`p-3.5 rounded-xl border text-xs space-y-2.5 ${
+                parsedData.totalParsed === 0 || attachToExisting
+                  ? "bg-[#f0f2da] border-[#2f5c40]/60"
+                  : "bg-[#fdfdf9] border-[#bfcbbd]/60"
+              }`}
+            >
+              <label className="flex items-start gap-2.5 font-bold text-[#1a1d17] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={attachToExisting}
+                  onChange={(e) => setAttachToExisting(e.target.checked)}
+                  className="w-4 h-4 rounded accent-[#2f5c40] mt-0.5 shrink-0"
+                />
+                <div>
+                  <span className="flex items-center gap-1.5">
+                    <Link2 className="w-3.5 h-3.5 text-[#2f5c40]" />
+                    Sync &amp; Archive this file onto an existing tracked statement (no duplicate transactions)
+                  </span>
+                  {parsedData.totalParsed === 0 && (
+                    <p className="font-normal text-[#495a4f] mt-1">
+                      No digital text rows were extracted from this file (likely a scanned/image PDF). Select the matching period below to archive the original file, SHA-256 fingerprint, and optional opening/closing balances directly onto your already-loaded transactions.
+                    </p>
+                  )}
+                </div>
+              </label>
+
+              {attachToExisting && (
+                <div className="pl-6">
+                  <label className="block text-[10px] font-bold text-[#495a4f] uppercase mb-1">
+                    Target Statement Period to Sync With
+                  </label>
+                  <select
+                    value={targetStatementId}
+                    onChange={(e) => setTargetStatementId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#9cb19e] bg-white text-[#11140e] font-semibold text-xs"
+                  >
+                    {sortedStatements.map((s) => (
+                      <option key={s.id} value={s.id} className="text-[#11140e] bg-white">
+                        {s.fileName} — {s.dateFrom && s.dateTo ? `${s.dateFrom} to ${s.dateTo}` : "No dates"} ({s.importedCount} tx)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
           )}
 
@@ -655,8 +816,8 @@ export function StatementUploadView({
             </div>
           </div>
 
-          {/* Sync matched duplicates checkbox */}
-          {parsedData.duplicateCount > 0 && (
+          {/* Sync matched duplicates checkbox (when parsed rows matched existing ledger entries) */}
+          {!attachToExisting && parsedData.duplicateCount > 0 && (
             <label className="flex items-center gap-2.5 p-3 bg-[#f0f2da] border border-[#9cb19e]/70 rounded-xl text-xs font-semibold text-[#1a1d17] cursor-pointer">
               <input
                 type="checkbox"
@@ -671,7 +832,8 @@ export function StatementUploadView({
             </label>
           )}
 
-          {/* Parsed Rows Preview Table */}
+          {/* Parsed Rows Preview Table (only shown when rows were parsed and not in direct-attach mode) */}
+          {!attachToExisting && parsedData.items.length > 0 && (
           <div className="overflow-x-auto max-h-80 border border-[#bfcbbd]/40 rounded-xl">
             <table className="w-full text-left text-xs border-collapse">
               <thead className="sticky top-0">
@@ -725,6 +887,7 @@ export function StatementUploadView({
               </tbody>
             </table>
           </div>
+          )}
         </div>
       )}
 

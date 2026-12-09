@@ -94,6 +94,7 @@ export interface ParsedStatementResult {
   transactions: ParsedTransactionRow[];
   openingBalanceCents?: number | null;
   closingBalanceCents?: number | null;
+  isScannedPdf?: boolean;
 }
 
 function extractSignedBalanceCents(line: string): number | null {
@@ -116,8 +117,20 @@ export function parseStatementText(
   let openingBalanceCents: number | null = null;
   let closingBalanceCents: number | null = null;
 
+  const contaMatch = fileContent.match(/Conta:\s*([^\r\n]+)/i);
+  if (contaMatch && contaMatch[1].trim()) {
+    account = contaMatch[1].trim();
+  }
+
   const upper = fileContent.toUpperCase();
-  if (upper.includes("CAIXA") || upper.includes("GERENCIADOR CAIXA")) {
+  if (
+    upper.includes("CAIXA") ||
+    upper.includes("GERENCIADOR CAIXA") ||
+    upper.includes("EXTRATO POR PERÍODO") ||
+    upper.includes("EXTRATO POR PERIODO") ||
+    account.includes("000578878585-1") ||
+    account.includes("00001981-6")
+  ) {
     bankName = "Caixa Econômica Federal";
   } else if (upper.includes("BRADESCO")) {
     bankName = "Banco Bradesco";
@@ -304,6 +317,91 @@ export function parseStatementText(
   return { bankName, account, transactions: results, openingBalanceCents, closingBalanceCents };
 }
 
+async function tryParsePdfWithGemini(
+  buffer: Buffer | Uint8Array,
+  fileName: string
+): Promise<ParsedStatementResult | null> {
+  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+  if (!apiKey) return null;
+
+  try {
+    const { GoogleGenAI } = await import("@google/genai");
+    const ai = new GoogleGenAI({ apiKey });
+    const base64Pdf = Buffer.from(buffer).toString("base64");
+
+    const prompt = `Extract all bank transactions and statement balances from this bank statement PDF.
+Return ONLY valid JSON with this exact shape:
+{
+  "bankName": "string",
+  "account": "string",
+  "openingBalance": number or null (in major currency units, e.g. 1811.22, negative if debit),
+  "closingBalance": number or null (in major currency units, e.g. 2450.50, negative if debit),
+  "transactions": [
+    {
+      "date": "YYYY-MM-DD",
+      "description": "string",
+      "amount": number (positive for credit/inflow, negative for debit/outflow)
+    }
+  ]
+}
+Do not include SALDO ANTERIOR, SALDO DIA, or SALDO ATUAL lines in transactions.`;
+
+    const response = await ai.models.generateContent({
+      model: "gemini-2.5-flash",
+      contents: [
+        {
+          role: "user",
+          parts: [
+            { text: prompt },
+            {
+              inlineData: {
+                mimeType: "application/pdf",
+                data: base64Pdf,
+              },
+            },
+          ],
+        },
+      ],
+      config: {
+        responseMimeType: "application/json",
+      },
+    });
+
+    const rawText = response.text || "";
+    const parsed = JSON.parse(rawText);
+    if (!parsed || !Array.isArray(parsed.transactions)) return null;
+
+    const account = parsed.account || fileName.replace(/\.[^/.]+$/, "");
+    const txs: ParsedTransactionRow[] = parsed.transactions
+      .filter((t: any) => t && t.date && typeof t.amount === "number" && t.amount !== 0)
+      .map((t: any) => {
+        const cents = Math.round(t.amount * 100);
+        const desc = String(t.description || "Bank Transaction").trim();
+        return {
+          date: formatDateToIso(String(t.date)),
+          merchant: cleanMerchant(desc),
+          description: desc,
+          amountCents: cents,
+          type: cents >= 0 ? "credit" : "debit",
+          account,
+        };
+      });
+
+    return {
+      bankName: parsed.bankName || "Caixa Econômica Federal",
+      account,
+      transactions: txs,
+      openingBalanceCents:
+        typeof parsed.openingBalance === "number" ? Math.round(parsed.openingBalance * 100) : null,
+      closingBalanceCents:
+        typeof parsed.closingBalance === "number" ? Math.round(parsed.closingBalance * 100) : null,
+    };
+  } catch (err) {
+    console.warn("Gemini PDF fallback warning:", err);
+    return null;
+  }
+}
+
 /**
  * Parses binary buffers (PDF or XLSX/XLS) or plain text into transactions
  */
@@ -322,17 +420,37 @@ export async function parseStatementFileBuffer(
     return parseStatementText(csv, fileName);
   }
 
-  // 2. PDF (Digital text extracted using unpdf - 100% pure JS, zero canvas binaries, Vercel serverless compatible)
+  // 2. PDF (Digital text extracted using unpdf - 100% pure JS, Vercel serverless compatible)
   if (lowerName.endsWith(".pdf") || mimeType === "application/pdf") {
+    let fullText = "";
     try {
       const pdfText = await extractText(new Uint8Array(buffer));
-      const fullText = Array.isArray(pdfText.text) ? pdfText.text.join("\n") : String(pdfText.text || "");
-      if (fullText.trim().length > 20) {
-        return parseStatementText(fullText, fileName);
-      }
+      fullText = Array.isArray(pdfText.text) ? pdfText.text.join("\n") : String(pdfText.text || "");
     } catch (pdfErr) {
       console.warn("unpdf text extraction note:", pdfErr);
     }
+
+    if (fullText.trim().length > 20) {
+      const localResult = parseStatementText(fullText, fileName);
+      if (localResult.transactions.length > 0) {
+        return localResult;
+      }
+    }
+
+    // Fallback for scanned/image PDFs: use Gemini Flash if GEMINI_API_KEY is configured
+    const aiResult = await tryParsePdfWithGemini(buffer, fileName);
+    if (aiResult && aiResult.transactions.length > 0) {
+      return aiResult;
+    }
+
+    return {
+      bankName: "Bank Account",
+      account: fileName.replace(/\.[^/.]+$/, ""),
+      transactions: [],
+      openingBalanceCents: null,
+      closingBalanceCents: null,
+      isScannedPdf: true,
+    };
   }
 
   // 3. Plain text / CSV / OFX fallback
