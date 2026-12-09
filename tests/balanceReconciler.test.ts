@@ -118,4 +118,19 @@ describe("Balance Reconciliation & Statement Continuity Engine", () => {
     expect(parsed.openingBalanceCents).toBe(100000);
     expect(parsed.closingBalanceCents).toBe(125000);
   });
+
+  it("extracts Caixa SALDO ANTERIOR correctly when trailing column is 0,00 C", () => {
+    const sample = [
+      "Extrato por período",
+      "Conta: 03225 | 1292 | 000578878585-1",
+      "000000 SALDO ANTERIOR 1.445,04 C 0,00 C",
+      "06/04/2026 030359 CRED PIX 6.758,54 C 8.203,58 C",
+      "29/04/2026 000000 SALDO DIA 0,00 C 0,00 C",
+    ].join("\n");
+
+    const parsed = parseStatementText(sample, "202604 - Abr 2026 Extrato.pdf");
+    expect(parsed.bankName).toBe("Caixa Econômica Federal");
+    expect(parsed.openingBalanceCents).toBe(144504);
+    expect(parsed.closingBalanceCents).toBe(0);
+  });
 });

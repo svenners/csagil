@@ -98,13 +98,32 @@ export interface ParsedStatementResult {
 }
 
 function extractSignedBalanceCents(line: string): number | null {
-  const m = line.match(/([R\$\s]*[\+\-\(]?[\d\.,]+[\-\)]?)\s*([DCdc])?\s*$/);
-  if (!m) return null;
-  const raw = cleanNumberCents(m[1]);
-  const dc = (m[2] || "").toUpperCase();
-  if (dc === "D") return -Math.abs(raw);
-  if (dc === "C") return Math.abs(raw);
-  return raw;
+  // Strip leading date (DD/MM/YYYY) and 4-8 digit doc numbers (e.g. 000000) so only monetary values remain
+  const stripped = line
+    .replace(/^\s*\d{1,2}[\/\.-]\d{1,2}[\/\.-]\d{2,4}\s+/, "")
+    .replace(/\b0{4,8}\b/g, "");
+
+  // Match all decimal monetary values with optional trailing D/C indicator
+  const matches = Array.from(
+    stripped.matchAll(/([\+\-\(]?\d{1,3}(?:[\.,]\d{3})*[\.,]\d{2}[\-\)]?)\s*([DCdc])?\b/g)
+  );
+  if (matches.length === 0) return null;
+
+  const parsed = matches.map((m) => {
+    const raw = cleanNumberCents(m[1]);
+    const dc = (m[2] || "").toUpperCase();
+    if (dc === "D") return -Math.abs(raw);
+    if (dc === "C") return Math.abs(raw);
+    return raw;
+  });
+
+  // Caixa sometimes puts real balance in col 1 and 0,00 in col 2 (e.g. "SALDO ANTERIOR 1.445,04 C 0,00 C")
+  // or 0,00 in col 1 and real balance in col 2 (e.g. "SALDO ANTERIOR 0,00 1.811,22 C").
+  // Prefer the last non-zero value; fall back to 0 if all values are 0.
+  for (let i = parsed.length - 1; i >= 0; i--) {
+    if (parsed[i] !== 0) return parsed[i];
+  }
+  return parsed[parsed.length - 1];
 }
 
 export function parseStatementText(

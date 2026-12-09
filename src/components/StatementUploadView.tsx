@@ -155,6 +155,12 @@ export function StatementUploadView({
   const [editAccount, setEditAccount] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
 
+  // Discrepancy Inspector Modal state
+  const [inspectingRecon, setInspectingRecon] = useState<{
+    stmt: StatementRecord;
+    recon: StatementReconciliation;
+  } | null>(null);
+
   const fetchTrackerData = async () => {
     try {
       setLoading(true);
@@ -991,33 +997,50 @@ export function StatementUploadView({
 
                   {/* Individual Discrepant Statements */}
                   {acct.discrepantStatements.length > 0 && (
-                    <div className="p-2.5 bg-rose-100/70 border border-rose-300 rounded-xl text-[11px] text-rose-900 space-y-1">
-                      {acct.discrepantStatements.map((ds) => (
-                        <div key={ds.statementId}>
-                          <strong>{ds.fileName}:</strong> expected closing{" "}
-                          <span className="font-mono">
-                            {typeof ds.expectedClosingCents === "number"
-                              ? formatMoney(ds.expectedClosingCents)
-                              : "—"}
-                          </span>{" "}
-                          vs statement{" "}
-                          <span className="font-mono">
-                            {typeof ds.closingBalanceCents === "number"
-                              ? formatMoney(ds.closingBalanceCents)
-                              : "—"}
-                          </span>{" "}
-                          (
-                          <span className="font-mono font-bold">
-                            {typeof ds.discrepancyCents === "number" && ds.discrepancyCents > 0
-                              ? "+"
-                              : ""}
-                            {typeof ds.discrepancyCents === "number"
-                              ? formatMoney(ds.discrepancyCents)
-                              : ""}
-                          </span>
-                          )
-                        </div>
-                      ))}
+                    <div className="p-2.5 bg-rose-100/70 border border-rose-300 rounded-xl text-[11px] text-rose-900 space-y-1.5">
+                      {acct.discrepantStatements.map((ds) => {
+                        const matchedStmt = statements.find((s) => s.id === ds.statementId);
+                        return (
+                          <div
+                            key={ds.statementId}
+                            className="flex flex-wrap items-center justify-between gap-2"
+                          >
+                            <div>
+                              <strong>{ds.fileName}:</strong> expected closing{" "}
+                              <span className="font-mono">
+                                {typeof ds.expectedClosingCents === "number"
+                                  ? formatMoney(ds.expectedClosingCents)
+                                  : "—"}
+                              </span>{" "}
+                              vs statement{" "}
+                              <span className="font-mono">
+                                {typeof ds.closingBalanceCents === "number"
+                                  ? formatMoney(ds.closingBalanceCents)
+                                  : "—"}
+                              </span>{" "}
+                              (
+                              <span className="font-mono font-bold">
+                                {typeof ds.discrepancyCents === "number" && ds.discrepancyCents > 0
+                                  ? "+"
+                                  : ""}
+                                {typeof ds.discrepancyCents === "number"
+                                  ? formatMoney(ds.discrepancyCents)
+                                  : ""}
+                              </span>
+                              )
+                            </div>
+                            {matchedStmt && (
+                              <button
+                                type="button"
+                                onClick={() => setInspectingRecon({ stmt: matchedStmt, recon: ds })}
+                                className="px-2 py-0.5 bg-white border border-rose-300 text-rose-800 rounded-lg font-bold text-[10px] hover:bg-rose-50 shrink-0"
+                              >
+                                Inspect Reason
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -1204,14 +1227,16 @@ export function StatementUploadView({
                                 {formatMoney(recon.openingBalanceCents!)} &rarr;{" "}
                                 <strong>{formatMoney(recon.closingBalanceCents!)}</strong>
                               </div>
-                              <span
-                                className="inline-flex items-center gap-1 px-2 py-0.5 bg-rose-100 text-rose-800 rounded-full text-[10px] font-sans font-bold"
-                                title={`Expected ${formatMoney(recon.expectedClosingCents || 0)} from ${recon.txCount} linked tx`}
+                              <button
+                                type="button"
+                                onClick={() => setInspectingRecon({ stmt, recon })}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 bg-rose-100 hover:bg-rose-200 text-rose-800 rounded-full text-[10px] font-sans font-bold cursor-pointer transition-colors"
+                                title={`Click to inspect: Expected ${formatMoney(recon.expectedClosingCents || 0)} from ${recon.txCount} linked tx`}
                               >
                                 <AlertTriangle className="w-3 h-3" /> Diff{" "}
                                 {(recon.discrepancyCents || 0) > 0 ? "+" : ""}
                                 {formatMoney(recon.discrepancyCents || 0)}
-                              </span>
+                              </button>
                             </div>
                           ) : typeof stmt.closingBalanceCents === "number" ? (
                             <div className="text-[#495a4f]">
@@ -1383,6 +1408,125 @@ export function StatementUploadView({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Discrepancy Inspector Modal */}
+      {inspectingRecon && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-rose-300 shadow-xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base text-rose-900 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600" />
+                <span>Balance Discrepancy Breakdown</span>
+              </h3>
+              <button
+                onClick={() => setInspectingRecon(null)}
+                className="p-1 rounded-lg text-[#78897d] hover:bg-[#f0f2da]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="text-xs text-[#495a4f]">
+              <strong className="text-[#1a1d17]">{inspectingRecon.stmt.fileName}</strong>
+              {inspectingRecon.stmt.dateFrom && inspectingRecon.stmt.dateTo && (
+                <span>
+                  {" "}
+                  ({inspectingRecon.stmt.dateFrom} &ndash; {inspectingRecon.stmt.dateTo})
+                </span>
+              )}
+            </div>
+
+            <div className="bg-[#fdfdf9] border border-[#bfcbbd]/60 rounded-xl p-3.5 space-y-2 text-xs font-mono">
+              <div className="flex justify-between">
+                <span className="font-sans text-[#495a4f]">Opening Balance (Statement):</span>
+                <strong className="text-[#1a1d17]">
+                  {formatMoney(inspectingRecon.recon.openingBalanceCents || 0)}
+                </strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="font-sans text-[#495a4f]">
+                  Net Sum of {inspectingRecon.recon.txCount} Linked Tx:
+                </span>
+                <strong
+                  className={
+                    inspectingRecon.recon.txSumCents >= 0 ? "text-emerald-700" : "text-rose-700"
+                  }
+                >
+                  {inspectingRecon.recon.txSumCents > 0 ? "+" : ""}
+                  {formatMoney(inspectingRecon.recon.txSumCents)}
+                </strong>
+              </div>
+              <div className="border-t border-[#bfcbbd]/50 pt-2 flex justify-between">
+                <span className="font-sans font-bold text-[#1a1d17]">Expected Closing Balance:</span>
+                <strong className="text-[#1a1d17]">
+                  {formatMoney(inspectingRecon.recon.expectedClosingCents || 0)}
+                </strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="font-sans font-bold text-[#1a1d17]">Actual Statement Closing:</span>
+                <strong className="text-[#1a1d17]">
+                  {formatMoney(inspectingRecon.recon.closingBalanceCents || 0)}
+                </strong>
+              </div>
+              <div className="border-t border-rose-200 pt-2 flex justify-between text-rose-800">
+                <span className="font-sans font-bold">Difference:</span>
+                <strong className="font-black">
+                  {(inspectingRecon.recon.discrepancyCents || 0) > 0 ? "+" : ""}
+                  {formatMoney(inspectingRecon.recon.discrepancyCents || 0)}
+                </strong>
+              </div>
+            </div>
+
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-900 space-y-1">
+              <div className="font-bold">Common causes to check:</div>
+              <ul className="list-disc pl-4 space-y-0.5">
+                <li>
+                  <strong>Opening or Closing balance misread</strong> (e.g., bank printed{" "}
+                  <code>0,00</code> in the second column of <code>SALDO ANTERIOR</code>).
+                </li>
+                <li>
+                  <strong>Missing or extra transaction</strong> equal to{" "}
+                  <span className="font-mono font-bold">
+                    {formatMoney(Math.abs(inspectingRecon.recon.discrepancyCents || 0))}
+                  </span>{" "}
+                  (e.g., an automatic <code>RESG AUT</code> / <code>APLIC FUND</code> or fee).
+                </li>
+              </ul>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-[#bfcbbd]/40 text-xs">
+              {onViewTransactionsForStatement && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = inspectingRecon.stmt;
+                    setInspectingRecon(null);
+                    onViewTransactionsForStatement({ id: target.id, fileName: target.fileName });
+                  }}
+                  className="px-3 py-2 bg-[#f6f8df] border border-[#bfcbbd] text-[#2f5c40] rounded-xl font-bold hover:bg-[#e8ead1] flex items-center gap-1"
+                >
+                  <Filter className="w-3.5 h-3.5" />
+                  <span>View {inspectingRecon.recon.txCount} Linked Tx</span>
+                </button>
+              )}
+              {!isAccountant && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = inspectingRecon.stmt;
+                    setInspectingRecon(null);
+                    openEditBalances(target);
+                  }}
+                  className="px-3 py-2 bg-[#2f5c40] text-white rounded-xl font-bold hover:bg-[#1f3e2b] flex items-center gap-1"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>Edit Balances</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
