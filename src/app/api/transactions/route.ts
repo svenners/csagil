@@ -2,7 +2,7 @@ import { NextRequest, NextResponse, connection } from "next/server";
 import { getAuthContext, assertCanMutate } from "@/lib/auth";
 import { db } from "@/db";
 import { transactions, categories, categoryRules, periodLocks, auditLogs, statements, receiptMatchReviews } from "@/db/schema";
-import { eq, and, desc, gte, lte, ilike, or, sql, isNull, isNotNull } from "drizzle-orm";
+import { eq, and, desc, gte, lte, ilike, or, sql, isNull, isNotNull, inArray } from "drizzle-orm";
 import { findMatchingCategoryRule } from "@/lib/categoryRulesEngine";
 
 export async function GET(req: NextRequest) {
@@ -276,6 +276,139 @@ export async function PATCH(req: NextRequest) {
     assertCanMutate(auth);
 
     const body = await req.json();
+
+    // Bulk Mass Edit path: { ids: string[], ...fields }
+    if (Array.isArray(body.ids)) {
+      const ids: string[] = Array.from(
+        new Set(body.ids.map((v: any) => String(v || "").trim()).filter(Boolean))
+      );
+      if (ids.length === 0) {
+        return NextResponse.json({ error: "Select at least one transaction to update." }, { status: 400 });
+      }
+
+      const {
+        categoryId,
+        status,
+        type,
+        accountName,
+        merchant,
+        notes,
+        notesMode, // "replace" | "append" | "clear"
+      } = body;
+
+      const hasAnyChange =
+        categoryId !== undefined ||
+        status !== undefined ||
+        type !== undefined ||
+        (accountName !== undefined && String(accountName).trim() !== "") ||
+        (merchant !== undefined && String(merchant).trim() !== "") ||
+        notesMode === "clear" ||
+        notesMode === "replace" ||
+        notesMode === "append";
+
+      if (!hasAnyChange) {
+        return NextResponse.json(
+          { error: "Choose at least one field to update in bulk." },
+          { status: 400 }
+        );
+      }
+
+      const targetRows = await db
+        .select()
+        .from(transactions)
+        .where(
+          and(
+            eq(transactions.organizationId, auth.organizationId),
+            inArray(transactions.id, ids)
+          )
+        );
+
+      if (targetRows.length === 0) {
+        return NextResponse.json({ error: "No matching transactions found." }, { status: 404 });
+      }
+
+      // Check period locks for any affected month
+      const locks = await db.query.periodLocks.findMany({
+        where: eq(periodLocks.organizationId, auth.organizationId),
+      });
+      if (locks.length > 0) {
+        const lockedPeriods = new Set(locks.map((l) => `${l.year}-${String(l.month).padStart(2, "0")}`));
+        const lockedHit = targetRows.find((r) => lockedPeriods.has(r.txDate.slice(0, 7)));
+        if (lockedHit) {
+          return NextResponse.json(
+            {
+              error: `MONTH_LOCKED: Transaction on ${lockedHit.txDate} is inside a locked accounting period. Unlock that month before bulk editing.`,
+            },
+            { status: 403 }
+          );
+        }
+      }
+
+      const now = new Date();
+      let updatedCount = 0;
+
+      for (const row of targetRows) {
+        const updates: any = { updatedAt: now };
+        if (categoryId !== undefined) updates.categoryId = categoryId || null;
+        if (status !== undefined && ["Cleared", "Pending", "Flagged"].includes(status)) {
+          updates.status = status;
+        }
+        if (accountName !== undefined && String(accountName).trim()) {
+          updates.accountName = String(accountName).trim();
+        }
+        if (merchant !== undefined && String(merchant).trim()) {
+          updates.merchant = String(merchant).trim();
+        }
+        if (type === "credit" || type === "debit") {
+          updates.type = type;
+          const absAmt = Math.abs(Number(row.amountCents));
+          updates.amountCents = type === "credit" ? absAmt : -absAmt;
+        }
+        if (notesMode === "clear") {
+          updates.notes = null;
+        } else if (notesMode === "replace") {
+          updates.notes = String(notes || "").trim() || null;
+        } else if (notesMode === "append") {
+          const addition = String(notes || "").trim();
+          if (addition) {
+            updates.notes = row.notes ? `${row.notes} | ${addition}` : addition;
+          }
+        }
+
+        await db
+          .update(transactions)
+          .set(updates)
+          .where(
+            and(
+              eq(transactions.id, row.id),
+              eq(transactions.organizationId, auth.organizationId)
+            )
+          );
+        updatedCount++;
+      }
+
+      await db.insert(auditLogs).values({
+        id: `audit-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        organizationId: auth.organizationId,
+        actorId: auth.userId,
+        actorEmail: auth.email,
+        action: "update",
+        entityType: "transaction",
+        entityId: `bulk:${updatedCount}`,
+        diffJson: {
+          bulkCount: updatedCount,
+          categoryId,
+          status,
+          type,
+          accountName,
+          merchant,
+          notesMode,
+        },
+      });
+
+      return NextResponse.json({ success: true, updatedCount });
+    }
+
     const {
       id,
       txDate,
@@ -332,11 +465,15 @@ export async function PATCH(req: NextRequest) {
 
     return NextResponse.json({ success: true });
   } catch (error: any) {
-    return NextResponse.json({ error: error.message || "Failed to update transaction" }, { status: 500 });
+    return NextResponse.json(
+      { error: error.message || "Failed to update transaction" },
+      { status: error.message?.includes("FORBIDDEN") ? 403 : 500 }
+    );
   }
 }
 
 export async function DELETE(req: NextRequest) {
+  await connection();
   try {
     const auth = await getAuthContext();
     if (!auth) {

@@ -107,6 +107,20 @@ export function TransactionsView({
   const [ruleApplyExisting, setRuleApplyExisting] = useState(true);
   const [savingEdit, setSavingEdit] = useState(false);
 
+  // Bulk Selection & Mass Edit Modal state
+  const [selectedTxIds, setSelectedTxIds] = useState<string[]>([]);
+  const [showMassEditModal, setShowMassEditModal] = useState(false);
+  const [bulkCategoryId, setBulkCategoryId] = useState("__unchanged__");
+  const [bulkStatus, setBulkStatus] = useState("__unchanged__");
+  const [bulkType, setBulkType] = useState("__unchanged__");
+  const [bulkChangeAccount, setBulkChangeAccount] = useState(false);
+  const [bulkAccountName, setBulkAccountName] = useState("");
+  const [bulkChangeMerchant, setBulkChangeMerchant] = useState(false);
+  const [bulkMerchant, setBulkMerchant] = useState("");
+  const [bulkNotesMode, setBulkNotesMode] = useState<"__unchanged__" | "replace" | "append" | "clear">("__unchanged__");
+  const [bulkNotesText, setBulkNotesText] = useState("");
+  const [savingBulk, setSavingBulk] = useState(false);
+
   // Form state for new transaction
   const [newTxDate, setNewTxDate] = useState("2026-01-01");
 
@@ -339,6 +353,135 @@ export function TransactionsView({
       alert(`Save error: ${err.message}`);
     } finally {
       setSavingEdit(false);
+    }
+  };
+
+  // Bulk Selection & Mass Edit Handlers
+  const visibleTxIds = transactions.map((tx) => tx.id);
+  const allVisibleSelected =
+    visibleTxIds.length > 0 && visibleTxIds.every((id) => selectedTxIds.includes(id));
+
+  const toggleTxSelection = (id: string) => {
+    setSelectedTxIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const toggleSelectAllPage = () => {
+    if (allVisibleSelected) {
+      setSelectedTxIds((prev) => prev.filter((id) => !visibleTxIds.includes(id)));
+    } else {
+      setSelectedTxIds((prev) => Array.from(new Set([...prev, ...visibleTxIds])));
+    }
+  };
+
+  const openMassEditModal = () => {
+    setBulkCategoryId("__unchanged__");
+    setBulkStatus("__unchanged__");
+    setBulkType("__unchanged__");
+    setBulkChangeAccount(false);
+    setBulkAccountName("");
+    setBulkChangeMerchant(false);
+    setBulkMerchant("");
+    setBulkNotesMode("__unchanged__");
+    setBulkNotesText("");
+    setShowMassEditModal(true);
+  };
+
+  const hasBulkChanges =
+    bulkCategoryId !== "__unchanged__" ||
+    bulkStatus !== "__unchanged__" ||
+    bulkType !== "__unchanged__" ||
+    (bulkChangeAccount && bulkAccountName.trim() !== "") ||
+    (bulkChangeMerchant && bulkMerchant.trim() !== "") ||
+    bulkNotesMode === "clear" ||
+    ((bulkNotesMode === "replace" || bulkNotesMode === "append") && bulkNotesText.trim() !== "");
+
+  const handleSaveMassEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (selectedTxIds.length === 0 || !hasBulkChanges) return;
+
+    try {
+      setSavingBulk(true);
+      setActionBanner(null);
+
+      const payload: Record<string, any> = { ids: selectedTxIds };
+      if (bulkCategoryId !== "__unchanged__") {
+        payload.categoryId = bulkCategoryId === "__unassign__" ? null : bulkCategoryId;
+      }
+      if (bulkStatus !== "__unchanged__") {
+        payload.status = bulkStatus;
+      }
+      if (bulkType !== "__unchanged__") {
+        payload.type = bulkType;
+      }
+      if (bulkChangeAccount && bulkAccountName.trim()) {
+        payload.accountName = bulkAccountName.trim();
+      }
+      if (bulkChangeMerchant && bulkMerchant.trim()) {
+        payload.merchant = bulkMerchant.trim();
+      }
+      if (bulkNotesMode !== "__unchanged__") {
+        payload.notesMode = bulkNotesMode;
+        if (bulkNotesMode === "replace" || bulkNotesMode === "append") {
+          payload.notes = bulkNotesText.trim();
+        }
+      }
+
+      const res = await fetch("/api/transactions", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        alert(`Mass edit error: ${json.error || "Failed to update selected transactions"}`);
+        return;
+      }
+
+      setShowMassEditModal(false);
+      setSelectedTxIds([]);
+      setActionBanner(
+        `Updated ${json.updatedCount ?? selectedTxIds.length} transaction${(json.updatedCount ?? selectedTxIds.length) === 1 ? "" : "s"} in bulk.`
+      );
+      await fetchTransactions();
+    } catch (err: any) {
+      alert(`Mass edit error: ${err.message}`);
+    } finally {
+      setSavingBulk(false);
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    if (selectedTxIds.length === 0) return;
+    if (
+      !confirm(
+        `Delete ${selectedTxIds.length} selected transaction${selectedTxIds.length === 1 ? "" : "s"}? This cannot be undone.`
+      )
+    ) {
+      return;
+    }
+
+    try {
+      setSavingBulk(true);
+      const res = await fetch(
+        `/api/transactions?ids=${encodeURIComponent(selectedTxIds.join(","))}`,
+        { method: "DELETE" }
+      );
+      const json = await res.json();
+      if (!res.ok) {
+        alert(`Bulk delete error: ${json.error || "Failed to delete transactions"}`);
+        return;
+      }
+      setActionBanner(
+        `Deleted ${json.deleted ?? selectedTxIds.length} selected transaction${(json.deleted ?? selectedTxIds.length) === 1 ? "" : "s"}.`
+      );
+      setSelectedTxIds([]);
+      await Promise.all([fetchTransactions(), fetchReceiptSummary()]);
+    } catch (err: any) {
+      alert(`Bulk delete error: ${err.message}`);
+    } finally {
+      setSavingBulk(false);
     }
   };
 
@@ -641,12 +784,66 @@ export function TransactionsView({
         </div>
       )}
 
+      {/* Bulk Selection Action Bar */}
+      {!isAccountant && selectedTxIds.length > 0 && (
+        <div className="p-3 bg-[#2f5c40] text-white rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs shadow-sm">
+          <div className="flex items-center gap-2.5">
+            <span className="px-2.5 py-0.5 rounded-full bg-[#f8fae5] text-[#2f5c40] font-black">
+              {selectedTxIds.length} selected
+            </span>
+            <span className="text-[#f8fae5]/90 font-medium">
+              Choose an action to apply across all selected ledger entries.
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={openMassEditModal}
+              disabled={savingBulk}
+              className="px-3 py-1.5 rounded-xl bg-[#f8fae5] hover:bg-white text-[#2f5c40] font-bold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span>Mass Edit ({selectedTxIds.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleBulkDelete}
+              disabled={savingBulk}
+              className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete Selected</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedTxIds([])}
+              className="px-2.5 py-1.5 rounded-xl border border-white/30 hover:bg-white/10 text-white font-semibold inline-flex items-center gap-1 transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Clear</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Transactions Table */}
       <div className="bg-white rounded-2xl border border-[#bfcbbd]/60 shadow-2xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className="bg-[#f0f2da] border-b border-[#bfcbbd]/60 text-[#495a4f] font-bold uppercase tracking-wider text-[10px]">
+                {!isAccountant && (
+                  <th className="py-3 pl-4 pr-2 w-9">
+                    <input
+                      type="checkbox"
+                      checked={allVisibleSelected}
+                      onChange={toggleSelectAllPage}
+                      title="Select all transactions on this page"
+                      className="w-4 h-4 rounded accent-[#2f5c40] cursor-pointer"
+                    />
+                  </th>
+                )}
                 <th className="py-3 px-4">Date</th>
                 <th className="py-3 px-4">Merchant / Favorecido</th>
                 <th className="py-3 px-4">Description</th>
@@ -662,19 +859,37 @@ export function TransactionsView({
             <tbody className="divide-y divide-[#bfcbbd]/30 font-medium">
               {loading ? (
                 <tr>
-                  <td colSpan={10} className="py-12 text-center text-[#78897d]">
+                  <td colSpan={isAccountant ? 9 : 11} className="py-12 text-center text-[#78897d]">
                     Loading transactions...
                   </td>
                 </tr>
               ) : transactions.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-12 text-center text-[#78897d]">
+                  <td colSpan={isAccountant ? 9 : 11} className="py-12 text-center text-[#78897d]">
                     {t.ledger.noTransactions}
                   </td>
                 </tr>
               ) : (
-                transactions.map((tx) => (
-                  <tr key={tx.id} className="hover:bg-[#f8fae5]/50 transition-colors">
+                transactions.map((tx) => {
+                  const isSelected = selectedTxIds.includes(tx.id);
+                  return (
+                  <tr
+                    key={tx.id}
+                    className={`transition-colors ${
+                      isSelected ? "bg-[#f0f2da]/70 hover:bg-[#f0f2da]" : "hover:bg-[#f8fae5]/50"
+                    }`}
+                  >
+                    {!isAccountant && (
+                      <td className="py-3 pl-4 pr-2 w-9">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleTxSelection(tx.id)}
+                          aria-label={`Select transaction ${tx.merchant}`}
+                          className="w-4 h-4 rounded accent-[#2f5c40] cursor-pointer"
+                        />
+                      </td>
+                    )}
                     <td className="py-3 px-4 whitespace-nowrap text-[#495a4f]">{tx.txDate}</td>
                     <td className="py-3 px-4 font-bold text-[#1a1d17]">{tx.merchant}</td>
                     <td className="py-3 px-4 text-[#495a4f] max-w-xs truncate" title={tx.description}>
@@ -857,7 +1072,8 @@ export function TransactionsView({
                     )}
                     <td className="py-3 px-4 text-[#78897d] whitespace-nowrap">{tx.accountName}</td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -1359,6 +1575,192 @@ export function TransactionsView({
             await Promise.all([fetchReceiptSummary(), fetchTransactions()]);
           }}
         />
+      )}
+
+      {/* Mass Edit Transactions Modal */}
+      {showMassEditModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-[#bfcbbd] shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-[#bfcbbd]/50">
+              <div>
+                <h3 className="font-bold text-base text-[#1a1d17] flex items-center gap-2">
+                  <Pencil className="w-4 h-4 text-[#2f5c40]" />
+                  <span>Mass Edit {selectedTxIds.length} Transactions</span>
+                </h3>
+                <p className="text-[11px] text-[#495a4f] mt-0.5">
+                  Only fields you change below will be updated. All other fields remain untouched.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMassEditModal(false)}
+                className="p-1.5 rounded-lg text-[#78897d] hover:bg-[#f0f2da]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveMassEdit} className="space-y-3.5 text-xs">
+              {/* Category */}
+              <div>
+                <label className="block font-bold text-[#495a4f] mb-1">Category</label>
+                <select
+                  value={bulkCategoryId}
+                  onChange={(e) => setBulkCategoryId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-[#9cb19e] bg-white text-[#11140e] font-semibold focus:border-[#2f5c40] focus:outline-none"
+                >
+                  <option value="__unchanged__" className="text-[#11140e] bg-white">
+                    — Leave unchanged —
+                  </option>
+                  <option value="__unassign__" className="text-[#11140e] bg-white">
+                    Unassign (Sem Categoria)
+                  </option>
+                  {categoriesList.map((c) => (
+                    <option key={c.id} value={c.id} className="text-[#11140e] bg-white">
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Status & Type */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-[#495a4f] mb-1">Status</label>
+                  <select
+                    value={bulkStatus}
+                    onChange={(e) => setBulkStatus(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#9cb19e] bg-white text-[#11140e] font-semibold focus:border-[#2f5c40] focus:outline-none"
+                  >
+                    <option value="__unchanged__" className="text-[#11140e] bg-white">
+                      — Leave unchanged —
+                    </option>
+                    <option value="Cleared" className="text-[#11140e] bg-white">{t.ledger.cleared}</option>
+                    <option value="Pending" className="text-[#11140e] bg-white">{t.ledger.pending}</option>
+                    <option value="Flagged" className="text-[#11140e] bg-white">{t.ledger.flagged}</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-[#495a4f] mb-1">Type</label>
+                  <select
+                    value={bulkType}
+                    onChange={(e) => setBulkType(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#9cb19e] bg-white text-[#11140e] font-semibold focus:border-[#2f5c40] focus:outline-none"
+                  >
+                    <option value="__unchanged__" className="text-[#11140e] bg-white">
+                      — Leave unchanged —
+                    </option>
+                    <option value="debit" className="text-[#11140e] bg-white">Expense / Débito</option>
+                    <option value="credit" className="text-[#11140e] bg-white">Revenue / Crédito</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Account Name (opt-in) */}
+              <div className="p-3 rounded-xl bg-[#f8fae5]/70 border border-[#bfcbbd]/70 space-y-2">
+                <label className="flex items-center gap-2 font-bold text-[#1a1d17] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={bulkChangeAccount}
+                    onChange={(e) => setBulkChangeAccount(e.target.checked)}
+                    className="w-4 h-4 rounded accent-[#2f5c40]"
+                  />
+                  <span>Change Account Name</span>
+                </label>
+                {bulkChangeAccount && (
+                  <input
+                    type="text"
+                    value={bulkAccountName}
+                    onChange={(e) => setBulkAccountName(e.target.value)}
+                    placeholder="e.g. Caixa PJ - Conta Corrente"
+                    className="w-full px-3 py-2 rounded-xl border border-[#9cb19e] bg-white text-[#11140e] font-semibold focus:border-[#2f5c40] focus:outline-none"
+                    required
+                  />
+                )}
+              </div>
+
+              {/* Merchant Name (opt-in) */}
+              <div className="p-3 rounded-xl bg-[#f8fae5]/70 border border-[#bfcbbd]/70 space-y-2">
+                <label className="flex items-center gap-2 font-bold text-[#1a1d17] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={bulkChangeMerchant}
+                    onChange={(e) => setBulkChangeMerchant(e.target.checked)}
+                    className="w-4 h-4 rounded accent-[#2f5c40]"
+                  />
+                  <span>Change Merchant / Favorecido</span>
+                </label>
+                {bulkChangeMerchant && (
+                  <input
+                    type="text"
+                    value={bulkMerchant}
+                    onChange={(e) => setBulkMerchant(e.target.value)}
+                    placeholder="e.g. Claro Telecom, APSA Condomínio"
+                    className="w-full px-3 py-2 rounded-xl border border-[#9cb19e] bg-white text-[#11140e] font-semibold focus:border-[#2f5c40] focus:outline-none"
+                    required
+                  />
+                )}
+              </div>
+
+              {/* Notes */}
+              <div className="space-y-2">
+                <label className="block font-bold text-[#495a4f]">Notes</label>
+                <select
+                  value={bulkNotesMode}
+                  onChange={(e) => setBulkNotesMode(e.target.value as any)}
+                  className="w-full px-3 py-2 rounded-xl border border-[#9cb19e] bg-white text-[#11140e] font-semibold focus:border-[#2f5c40] focus:outline-none"
+                >
+                  <option value="__unchanged__" className="text-[#11140e] bg-white">
+                    — Leave unchanged —
+                  </option>
+                  <option value="append" className="text-[#11140e] bg-white">
+                    Append note to existing notes
+                  </option>
+                  <option value="replace" className="text-[#11140e] bg-white">
+                    Replace existing notes
+                  </option>
+                  <option value="clear" className="text-[#11140e] bg-white">
+                    Clear notes
+                  </option>
+                </select>
+                {(bulkNotesMode === "append" || bulkNotesMode === "replace") && (
+                  <textarea
+                    rows={2}
+                    value={bulkNotesText}
+                    onChange={(e) => setBulkNotesText(e.target.value)}
+                    placeholder={
+                      bulkNotesMode === "append"
+                        ? "Text to append to each transaction's notes..."
+                        : "New note text..."
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-[#9cb19e] bg-white text-[#11140e] font-medium focus:border-[#2f5c40] focus:outline-none"
+                    required
+                  />
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-[#bfcbbd]/50">
+                <button
+                  type="button"
+                  onClick={() => setShowMassEditModal(false)}
+                  className="px-4 py-2 border border-[#bfcbbd] rounded-xl font-bold text-[#495a4f] hover:bg-gray-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingBulk || !hasBulkChanges}
+                  className="px-4 py-2 bg-[#2f5c40] hover:bg-[#1f3e2b] text-white rounded-xl font-bold disabled:opacity-50"
+                >
+                  {savingBulk
+                    ? "Applying..."
+                    : `Apply to ${selectedTxIds.length} Transaction${selectedTxIds.length === 1 ? "" : "s"}`}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );
