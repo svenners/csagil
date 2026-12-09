@@ -26,12 +26,14 @@ export async function GET(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const downloadId = searchParams.get("downloadId");
+    const viewId = searchParams.get("viewId");
+    const fileId = viewId || downloadId;
 
-    // Download original archived file
-    if (downloadId) {
+    // View inline (PDF in browser tab) or download original archived file
+    if (fileId) {
       const stmt = await db.query.statements.findFirst({
         where: and(
-          eq(statements.id, downloadId),
+          eq(statements.id, fileId),
           eq(statements.organizationId, auth.organizationId)
         ),
       });
@@ -45,11 +47,14 @@ export async function GET(req: NextRequest) {
 
       const buf = Buffer.from(stmt.fileContentBase64, "base64");
       const safeName = stmt.fileName.replace(/[^\w.\-\s()]/g, "_");
+      const isPdf = stmt.fileType === "PDF" || stmt.fileName.toLowerCase().endsWith(".pdf");
+      const isInline = Boolean(viewId) && isPdf;
+
       return new NextResponse(buf, {
         status: 200,
         headers: {
-          "Content-Type": "application/octet-stream",
-          "Content-Disposition": `attachment; filename="${safeName}"`,
+          "Content-Type": isPdf ? "application/pdf" : "application/octet-stream",
+          "Content-Disposition": `${isInline ? "inline" : "attachment"}; filename="${safeName}"`,
           "Content-Length": String(buf.length),
         },
       });

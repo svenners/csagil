@@ -110,6 +110,7 @@ export default function Home() {
               isAccountant={isAccountant}
               initialSearchQuery={searchQuery}
               statementFilter={statementFilter}
+              onSelectStatementFilter={(stmt) => setStatementFilter(stmt)}
               onClearStatementFilter={() => setStatementFilter(null)}
             />
           )}

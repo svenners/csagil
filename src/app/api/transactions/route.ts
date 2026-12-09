@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, connection } from "next/server";
 import { getAuthContext, assertCanMutate } from "@/lib/auth";
 import { db } from "@/db";
-import { transactions, categories, categoryRules, periodLocks, auditLogs } from "@/db/schema";
+import { transactions, categories, categoryRules, periodLocks, auditLogs, statements } from "@/db/schema";
 import { eq, and, desc, gte, lte, ilike, or, sql, isNull } from "drizzle-orm";
 import { findMatchingCategoryRule } from "@/lib/categoryRulesEngine";
 
@@ -81,7 +81,7 @@ export async function GET(req: NextRequest) {
     const totalCount = countResult?.count || 0;
     const totalPages = Math.ceil(totalCount / pageSize) || 1;
 
-    // Fetch paginated transactions with category name & styling joined
+    // Fetch paginated transactions with category name & linked statement joined
     const rows = await db
       .select({
         id: transactions.id,
@@ -97,6 +97,11 @@ export async function GET(req: NextRequest) {
         googleDriveFileName: transactions.googleDriveFileName,
         googleDriveFileId: transactions.googleDriveFileId,
         linkedInvoiceId: transactions.linkedInvoiceId,
+        statementId: transactions.statementId,
+        statementFileName: statements.fileName,
+        statementFileType: statements.fileType,
+        statementSource: statements.source,
+        statementHasArchive: sql<boolean>`(${statements.fileContentBase64} IS NOT NULL)`,
         categoryId: transactions.categoryId,
         categoryName: categories.name,
         categoryColor: categories.color,
@@ -105,6 +110,7 @@ export async function GET(req: NextRequest) {
       })
       .from(transactions)
       .leftJoin(categories, eq(transactions.categoryId, categories.id))
+      .leftJoin(statements, eq(transactions.statementId, statements.id))
       .where(whereClause)
       .orderBy(desc(transactions.txDate), desc(transactions.createdAt))
       .limit(pageSize)

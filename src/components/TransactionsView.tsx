@@ -13,6 +13,7 @@ import {
   Trash2,
   Tag,
   ExternalLink,
+  FileText,
   StickyNote,
   X,
   ShieldAlert,
@@ -24,6 +25,7 @@ interface TransactionsViewProps {
   isAccountant?: boolean;
   initialSearchQuery?: string;
   statementFilter?: { id: string; fileName: string } | null;
+  onSelectStatementFilter?: (stmt: { id: string; fileName: string }) => void;
   onClearStatementFilter?: () => void;
 }
 
@@ -31,6 +33,7 @@ export function TransactionsView({
   isAccountant = false,
   initialSearchQuery = "",
   statementFilter = null,
+  onSelectStatementFilter,
   onClearStatementFilter,
 }: TransactionsViewProps) {
   const { t, formatMoney } = useLanguage();
@@ -391,6 +394,7 @@ export function TransactionsView({
                 <th className="py-3 px-4">Merchant / Favorecido</th>
                 <th className="py-3 px-4">Description</th>
                 <th className="py-3 px-4">Category</th>
+                <th className="py-3 px-4">Statement</th>
                 <th className="py-3 px-4">Account</th>
                 <th className="py-3 px-4 text-right">Amount</th>
                 <th className="py-3 px-4 text-center">Status</th>
@@ -400,13 +404,13 @@ export function TransactionsView({
             <tbody className="divide-y divide-[#bfcbbd]/30 font-medium">
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-[#78897d]">
+                  <td colSpan={9} className="py-12 text-center text-[#78897d]">
                     Loading transactions...
                   </td>
                 </tr>
               ) : transactions.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-[#78897d]">
+                  <td colSpan={9} className="py-12 text-center text-[#78897d]">
                     {t.ledger.noTransactions}
                   </td>
                 </tr>
@@ -428,6 +432,43 @@ export function TransactionsView({
                       >
                         {tx.categoryName || "Unassigned"}
                       </span>
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      {tx.statementId && tx.statementFileName ? (
+                        tx.statementHasArchive ? (
+                          <div className="inline-flex items-center gap-1 max-w-[190px]">
+                            <a
+                              href={`/api/statements?viewId=${encodeURIComponent(tx.statementId)}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              title={`Open statement: ${tx.statementFileName}`}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#f0f2da] hover:bg-[#e1e6c3] border border-[#9cb19e]/70 text-[#2f5c40] rounded-lg text-[10px] font-bold transition-colors truncate"
+                            >
+                              <FileText className="w-3 h-3 shrink-0" />
+                              <span className="truncate">{tx.statementFileName}</span>
+                              <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-75" />
+                            </a>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectStatementFilter?.({
+                                id: tx.statementId,
+                                fileName: tx.statementFileName,
+                              });
+                              setPage(1);
+                            }}
+                            title={`Linked to ${tx.statementFileName} (no PDF archived yet — click to filter by this statement)`}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#f8fae5] hover:bg-[#f0f2da] border border-[#bfcbbd] text-[#495a4f] rounded-lg text-[10px] font-semibold transition-colors max-w-[170px] truncate"
+                          >
+                            <FileText className="w-3 h-3 shrink-0 text-[#78897d]" />
+                            <span className="truncate">{tx.statementFileName}</span>
+                          </button>
+                        )
+                      ) : (
+                        <span className="text-[#9cb19e]">&mdash;</span>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-[#78897d] whitespace-nowrap">{tx.accountName}</td>
                     <td
