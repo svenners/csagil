@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { Tag, Zap, Plus, Trash2, CheckCircle2, Play, AlertCircle, RefreshCw, Pencil } from "lucide-react";
+import { Tag, Zap, Plus, Trash2, CheckCircle2, Play, AlertCircle, RefreshCw, Pencil, ArrowRight } from "lucide-react";
 import { useLanguage } from "@/lib/LanguageContext";
 
 interface Category {
@@ -13,6 +13,7 @@ interface Category {
   textColor?: string;
   monthlyBudgetCents?: number;
   description?: string;
+  transactionCount?: number;
 }
 
 interface CategoryRule {
@@ -27,6 +28,7 @@ interface CategoryRule {
 interface CategoriesViewProps {
   isAccountant?: boolean;
   defaultSubTab?: "categories" | "rules";
+  onViewTransactionsForCategory?: (categoryId: string) => void;
 }
 
 const PRESET_COLORS = [
@@ -40,11 +42,16 @@ const PRESET_COLORS = [
   { color: "#475569", bgColor: "#f1f5f9", textColor: "#334155", label: "Slate" },
 ];
 
-export function CategoriesView({ isAccountant = false, defaultSubTab = "categories" }: CategoriesViewProps) {
+export function CategoriesView({
+  isAccountant = false,
+  defaultSubTab = "categories",
+  onViewTransactionsForCategory,
+}: CategoriesViewProps) {
   const { t, formatMoney } = useLanguage();
   const [subTab, setSubTab] = useState<"categories" | "rules">(defaultSubTab);
   const [categoriesList, setCategoriesList] = useState<Category[]>([]);
   const [rulesList, setRulesList] = useState<CategoryRule[]>([]);
+  const [uncategorizedCount, setUncategorizedCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
@@ -111,6 +118,7 @@ export function CategoriesView({ isAccountant = false, defaultSubTab = "categori
       if (data.success) {
         setCategoriesList(data.categories || []);
         setRulesList(data.rules || []);
+        setUncategorizedCount(Number(data.uncategorizedCount || 0));
         if (data.categories?.length > 0 && !ruleTargetCat) {
           setRuleTargetCat(data.categories[0].id);
         }
@@ -341,10 +349,29 @@ export function CategoriesView({ isAccountant = false, defaultSubTab = "categori
       {/* TAB 1: CATEGORIES LIST */}
       {subTab === "categories" && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-[#4a5e51] uppercase tracking-wider">
-              {categoriesList.length} Categories Defined
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-[#4a5e51] uppercase tracking-wider">
+                {categoriesList.length} Categories Defined
+              </span>
+              {uncategorizedCount > 0 && (
+                onViewTransactionsForCategory ? (
+                  <button
+                    type="button"
+                    onClick={() => onViewTransactionsForCategory("uncategorized")}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[11px] font-bold transition-colors"
+                    title="View uncategorized transactions in ledger"
+                  >
+                    <span>{uncategorizedCount} uncategorized</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </button>
+                ) : (
+                  <span className="px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-bold">
+                    {uncategorizedCount} uncategorized
+                  </span>
+                )
+              )}
+            </div>
             {!isAccountant && (
               <button
                 onClick={openNewCategoryModal}
@@ -366,6 +393,7 @@ export function CategoriesView({ isAccountant = false, defaultSubTab = "categori
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
               {categoriesList.map((cat) => {
                 const linkedRulesCount = rulesList.filter((r) => r.targetCategoryId === cat.id).length;
+                const txCount = cat.transactionCount ?? 0;
                 return (
                   <div
                     key={cat.id}
@@ -406,18 +434,38 @@ export function CategoriesView({ isAccountant = false, defaultSubTab = "categori
                         )}
                       </div>
 
-                      {cat.monthlyBudgetCents && cat.monthlyBudgetCents > 0 ? (
-                        <div className="mt-3 text-xs text-[#4a5e51]">
-                          <span className="font-medium">{t.categories.monthlyBudget}: </span>
-                          <span className="font-bold text-[#1e2d24]">
-                            {formatMoney(cat.monthlyBudgetCents)}
+                      <div className="mt-3 flex flex-wrap items-center gap-2">
+                        {onViewTransactionsForCategory && txCount > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => onViewTransactionsForCategory(cat.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#f0f2da] hover:bg-[#e1e6c3] border border-[#9cb19e]/60 text-[#2f5c40] text-xs font-bold transition-colors"
+                            title={`View ${txCount} linked transaction${txCount === 1 ? "" : "s"} in ledger`}
+                          >
+                            <span>
+                              {txCount} {txCount === 1 ? "transaction" : "transactions"}
+                            </span>
+                            <ArrowRight className="w-3 h-3" />
+                          </button>
+                        ) : (
+                          <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-zinc-50 border border-zinc-200 text-[#4a5e51] text-xs font-semibold">
+                            {txCount} {txCount === 1 ? "transaction" : "transactions"}
                           </span>
-                        </div>
-                      ) : null}
+                        )}
+
+                        {cat.monthlyBudgetCents && cat.monthlyBudgetCents > 0 ? (
+                          <span className="text-xs text-[#4a5e51]">
+                            <span className="font-medium">{t.categories.monthlyBudget}: </span>
+                            <span className="font-bold text-[#1e2d24]">
+                              {formatMoney(cat.monthlyBudgetCents)}
+                            </span>
+                          </span>
+                        ) : null}
+                      </div>
                     </div>
 
                     <div className="mt-4 pt-3 border-t border-[#f0f4eb] flex items-center justify-between text-[11px] text-[#718576]">
-                      <span>{linkedRulesCount} active rules</span>
+                      <span>{linkedRulesCount} active {linkedRulesCount === 1 ? "rule" : "rules"}</span>
                       <span className="font-mono text-[10px] text-zinc-400">ID: {cat.id}</span>
                     </div>
                   </div>

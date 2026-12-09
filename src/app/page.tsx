@@ -15,6 +15,7 @@ export default function Home() {
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
   const [searchQuery, setSearchQuery] = useState("");
   const [statementFilter, setStatementFilter] = useState<{ id: string; fileName: string } | null>(null);
+  const [initialCategoryFilter, setInitialCategoryFilter] = useState<string>("All");
   const [isOpenMobile, setIsOpenMobile] = useState(false);
   const [isAccountant, setIsAccountant] = useState(false);
   const [userEmail, setUserEmail] = useState("");
@@ -109,6 +110,7 @@ export default function Home() {
             <TransactionsView
               isAccountant={isAccountant}
               initialSearchQuery={searchQuery}
+              initialCategoryFilter={initialCategoryFilter}
               statementFilter={statementFilter}
               onSelectStatementFilter={(stmt) => setStatementFilter(stmt)}
               onClearStatementFilter={() => setStatementFilter(null)}
@@ -124,6 +126,11 @@ export default function Home() {
               key="categories"
               isAccountant={isAccountant}
               defaultSubTab="categories"
+              onViewTransactionsForCategory={(catId) => {
+                setStatementFilter(null);
+                setInitialCategoryFilter(catId);
+                setActiveTab("transactions");
+              }}
             />
           )}
 
@@ -132,6 +139,11 @@ export default function Home() {
               key="rules"
               isAccountant={isAccountant}
               defaultSubTab="rules"
+              onViewTransactionsForCategory={(catId) => {
+                setStatementFilter(null);
+                setInitialCategoryFilter(catId);
+                setActiveTab("transactions");
+              }}
             />
           )}
 

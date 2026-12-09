@@ -2,7 +2,7 @@ import { NextRequest, NextResponse, connection } from "next/server";
 import { getAuthContext, assertCanMutate } from "@/lib/auth";
 import { db } from "@/db";
 import { categories, categoryRules, transactions } from "@/db/schema";
-import { eq, and, ilike, ne } from "drizzle-orm";
+import { eq, and, ilike, ne, sql } from "drizzle-orm";
 import { findMatchingCategoryRule } from "@/lib/categoryRulesEngine";
 
 export async function GET() {
@@ -23,10 +23,35 @@ export async function GET() {
       orderBy: (r, { asc }) => [asc(r.priority)],
     });
 
+    const txCounts = await db
+      .select({
+        categoryId: transactions.categoryId,
+        count: sql<number>`count(*)::int`,
+      })
+      .from(transactions)
+      .where(eq(transactions.organizationId, auth.organizationId))
+      .groupBy(transactions.categoryId);
+
+    const countByCatId = new Map<string, number>();
+    let uncategorizedCount = 0;
+    for (const row of txCounts) {
+      if (row.categoryId) {
+        countByCatId.set(row.categoryId, Number(row.count) || 0);
+      } else {
+        uncategorizedCount = Number(row.count) || 0;
+      }
+    }
+
+    const enrichedCategories = orgCategories.map((cat) => ({
+      ...cat,
+      transactionCount: countByCatId.get(cat.id) ?? 0,
+    }));
+
     return NextResponse.json({
       success: true,
-      categories: orgCategories,
+      categories: enrichedCategories,
       rules: orgRules,
+      uncategorizedCount,
     });
   } catch (error: any) {
     return NextResponse.json({ error: error.message || "Failed to fetch categories" }, { status: 500 });

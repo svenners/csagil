@@ -35,6 +35,7 @@ import {
 interface TransactionsViewProps {
   isAccountant?: boolean;
   initialSearchQuery?: string;
+  initialCategoryFilter?: string;
   statementFilter?: { id: string; fileName: string } | null;
   onSelectStatementFilter?: (stmt: { id: string; fileName: string }) => void;
   onClearStatementFilter?: () => void;
@@ -43,6 +44,7 @@ interface TransactionsViewProps {
 export function TransactionsView({
   isAccountant = false,
   initialSearchQuery = "",
+  initialCategoryFilter = "All",
   statementFilter = null,
   onSelectStatementFilter,
   onClearStatementFilter,
@@ -60,10 +62,15 @@ export function TransactionsView({
   const [selectedMonth, setSelectedMonth] = useState("All");
   const [typeFilter, setTypeFilter] = useState("All");
   const [statusFilter, setStatusFilter] = useState("All");
-  const [categoryFilter, setCategoryFilter] = useState("All");
+  const [categoryFilter, setCategoryFilter] = useState(initialCategoryFilter);
   const [receiptFilter, setReceiptFilter] = useState("All");
   const [searchQuery, setSearchQuery] = useState(initialSearchQuery);
   const [jumpPage, setJumpPage] = useState("");
+
+  useEffect(() => {
+    setCategoryFilter(initialCategoryFilter || "All");
+    setPage(1);
+  }, [initialCategoryFilter]);
 
   // Modals
   const [showAddModal, setShowAddModal] = useState(false);
