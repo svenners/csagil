@@ -14,6 +14,7 @@ import { SettingsView } from "@/components/SettingsView";
 export default function Home() {
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
   const [searchQuery, setSearchQuery] = useState("");
+  const [statementFilter, setStatementFilter] = useState<{ id: string; fileName: string } | null>(null);
   const [isOpenMobile, setIsOpenMobile] = useState(false);
   const [isAccountant, setIsAccountant] = useState(false);
   const [userEmail, setUserEmail] = useState("");
@@ -108,6 +109,8 @@ export default function Home() {
             <TransactionsView
               isAccountant={isAccountant}
               initialSearchQuery={searchQuery}
+              statementFilter={statementFilter}
+              onClearStatementFilter={() => setStatementFilter(null)}
             />
           )}
 
@@ -132,7 +135,13 @@ export default function Home() {
           )}
 
           {activeTab === "upload" && (
-            <StatementUploadView isAccountant={isAccountant} />
+            <StatementUploadView
+              isAccountant={isAccountant}
+              onViewTransactionsForStatement={(stmt) => {
+                setStatementFilter(stmt);
+                setActiveTab("transactions");
+              }}
+            />
           )}
 
           {activeTab === "reports" && <ReportsView />}

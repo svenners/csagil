@@ -88,13 +88,33 @@ function formatDateToIso(dateStr: string): string {
   return new Date().toISOString().split("T")[0];
 }
 
+export interface ParsedStatementResult {
+  bankName: string;
+  account: string;
+  transactions: ParsedTransactionRow[];
+  openingBalanceCents?: number | null;
+  closingBalanceCents?: number | null;
+}
+
+function extractSignedBalanceCents(line: string): number | null {
+  const m = line.match(/([R\$\s]*[\+\-\(]?[\d\.,]+[\-\)]?)\s*([DCdc])?\s*$/);
+  if (!m) return null;
+  const raw = cleanNumberCents(m[1]);
+  const dc = (m[2] || "").toUpperCase();
+  if (dc === "D") return -Math.abs(raw);
+  if (dc === "C") return Math.abs(raw);
+  return raw;
+}
+
 export function parseStatementText(
   fileContent: string,
   fileName: string = "Statement"
-): { bankName: string; account: string; transactions: ParsedTransactionRow[] } {
+): ParsedStatementResult {
   const results: ParsedTransactionRow[] = [];
   let bankName = "Bank Account";
   let account = fileName.replace(/\.[^/.]+$/, "");
+  let openingBalanceCents: number | null = null;
+  let closingBalanceCents: number | null = null;
 
   const upper = fileContent.toUpperCase();
   if (upper.includes("CAIXA") || upper.includes("GERENCIADOR CAIXA")) {
@@ -113,6 +133,10 @@ export function parseStatementText(
 
   // 1. OFX Parsing
   if (fileContent.includes("<STMTTRN>") || fileContent.includes("<OFX>")) {
+    const balMatch = fileContent.match(/<LEDGERBAL>[\s\S]*?<BALAMT>\s*([^\r\n<]+)/i);
+    if (balMatch) {
+      closingBalanceCents = cleanNumberCents(balMatch[1]);
+    }
     const trnRegex = /<STMTTRN>([\s\S]*?)<\/STMTTRN>/gi;
     let match;
     while ((match = trnRegex.exec(fileContent)) !== null) {
@@ -141,7 +165,7 @@ export function parseStatementText(
       }
     }
     if (results.length > 0) {
-      return { bankName, account, transactions: results };
+      return { bankName, account, transactions: results, openingBalanceCents, closingBalanceCents };
     }
   }
 
@@ -154,16 +178,42 @@ export function parseStatementText(
   const standardDateRegex =
     /^(\d{1,4}[-\/\.]\d{1,2}[-\/\.]\d{1,4})\s+(.+?)\s+([\+\-\(]?[\$R€£\s]*[\d\.,]+[\-\)]?)\s*([DCdc])?$/;
 
+  let lastRunningBalanceCents: number | null = null;
+
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const uLine = line.toUpperCase();
 
+    // Capture opening / closing balances from statement summary lines before skipping them
     if (
-      uLine.includes("SALDO DIA") ||
       uLine.includes("SALDO ANTERIOR") ||
-      uLine.includes("SALDO FINAL") ||
       uLine.includes("SALDO INICIAL") ||
+      uLine.includes("OPENING BALANCE") ||
+      uLine.includes("STARTING BALANCE")
+    ) {
+      const bal = extractSignedBalanceCents(line);
+      if (bal !== null && openingBalanceCents === null) openingBalanceCents = bal;
+      continue;
+    }
+
+    if (
+      uLine.includes("SALDO FINAL") ||
       uLine.includes("SALDO ATUAL") ||
+      uLine.includes("CLOSING BALANCE") ||
+      uLine.includes("ENDING BALANCE")
+    ) {
+      const bal = extractSignedBalanceCents(line);
+      if (bal !== null) closingBalanceCents = bal;
+      continue;
+    }
+
+    if (uLine.includes("SALDO DIA")) {
+      const bal = extractSignedBalanceCents(line);
+      if (bal !== null) lastRunningBalanceCents = bal;
+      continue;
+    }
+
+    if (
       uLine.includes("TOTAL DE DEBITOS") ||
       uLine.includes("TOTAL DE CREDITOS") ||
       uLine.includes("NR. DOC.") ||
@@ -177,7 +227,7 @@ export function parseStatementText(
     // Extrato line match
     const exMatch = line.match(extratoLineRegex);
     if (exMatch) {
-      const [, dateStr, docNo, descRaw, amountStr, dcType] = exMatch;
+      const [, dateStr, docNo, descRaw, amountStr, dcType, runBalStr, runBalDc] = exMatch;
       const desc = descRaw.trim();
       const cents = cleanNumberCents(amountStr);
       if (Math.abs(cents) > 0) {
@@ -188,6 +238,11 @@ export function parseStatementText(
         else if (desc.toUpperCase().includes("CRED") || desc.toUpperCase().includes("REC PIX")) isCredit = true;
 
         const finalCents = isCredit ? Math.abs(cents) : -Math.abs(cents);
+        if (runBalStr) {
+          const rb = cleanNumberCents(runBalStr);
+          const signedRb = (runBalDc || "").toUpperCase() === "D" ? -Math.abs(rb) : Math.abs(rb);
+          lastRunningBalanceCents = signedRb;
+        }
         results.push({
           date: formatDateToIso(dateStr),
           merchant: cleanMerchant(desc),
@@ -242,7 +297,11 @@ export function parseStatementText(
     }
   }
 
-  return { bankName, account, transactions: results };
+  if (closingBalanceCents === null && lastRunningBalanceCents !== null) {
+    closingBalanceCents = lastRunningBalanceCents;
+  }
+
+  return { bankName, account, transactions: results, openingBalanceCents, closingBalanceCents };
 }
 
 /**
@@ -252,7 +311,7 @@ export async function parseStatementFileBuffer(
   buffer: Buffer | Uint8Array,
   fileName: string,
   mimeType?: string
-): Promise<{ bankName: string; account: string; transactions: ParsedTransactionRow[] }> {
+): Promise<ParsedStatementResult> {
   const lowerName = fileName.toLowerCase();
 
   // 1. Excel (XLSX / XLS)

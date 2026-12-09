@@ -23,6 +23,7 @@ export async function GET(req: NextRequest) {
     const startDate = searchParams.get("startDate");
     const endDate = searchParams.get("endDate");
     const categoryId = searchParams.get("categoryId");
+    const statementId = searchParams.get("statementId");
     const type = searchParams.get("type"); // 'credit' | 'debit'
     const status = searchParams.get("status"); // 'Cleared' | 'Pending' | 'Flagged'
     const query = searchParams.get("q")?.trim();
@@ -49,6 +50,11 @@ export async function GET(req: NextRequest) {
       conditions.push(isNull(transactions.categoryId));
     } else if (categoryId && categoryId !== "All") {
       conditions.push(eq(transactions.categoryId, categoryId));
+    }
+    if (statementId === "unlinked") {
+      conditions.push(isNull(transactions.statementId));
+    } else if (statementId && statementId !== "All") {
+      conditions.push(eq(transactions.statementId, statementId));
     }
     if (type && type !== "All") conditions.push(eq(transactions.type, type as "credit" | "debit"));
     if (status && status !== "All") conditions.push(eq(transactions.status, status as any));

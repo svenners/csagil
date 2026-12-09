@@ -133,21 +133,30 @@ export const statements = pgTable(
       .notNull()
       .references(() => organizations.id, { onDelete: "cascade" }),
     fileName: text("file_name").notNull(),
-    fileType: text("file_type").$type<"PDF" | "CSV" | "QBO" | "XLSX" | "XLS">().notNull(),
+    fileType: text("file_type").$type<"PDF" | "CSV" | "QBO" | "XLSX" | "XLS" | "OFX" | "TXT" | "LEGACY">().notNull(),
     fileSizeBytes: bigint("file_size_bytes", { mode: "number" }).notNull(),
-    storagePath: text("storage_path"), // Supabase Storage path if uploaded
-    source: text("source").$type<"Manual" | "Google Drive" | "System">().default("Manual").notNull(),
+    sha256: text("sha256"),
+    bankName: text("bank_name"),
+    dateFrom: date("date_from"),
+    dateTo: date("date_to"),
+    storagePath: text("storage_path"),
+    source: text("source").$type<"Manual" | "Google Drive" | "System" | "Legacy Sync">().default("Manual").notNull(),
     driveFileId: text("drive_file_id"),
     driveUrl: text("drive_url"),
-    status: text("status").$type<"Uploaded" | "Processing" | "Pending" | "Failed">().default("Uploaded").notNull(),
+    status: text("status").$type<"Uploaded" | "Synced" | "Processing" | "Pending" | "Failed">().default("Uploaded").notNull(),
     parsedCount: integer("parsed_count").default(0).notNull(),
     importedCount: integer("imported_count").default(0).notNull(),
+    duplicateCount: integer("duplicate_count").default(0).notNull(),
+    openingBalanceCents: bigint("opening_balance_cents", { mode: "number" }),
+    closingBalanceCents: bigint("closing_balance_cents", { mode: "number" }),
+    fileContentBase64: text("file_content_base64"),
     accountName: text("account_name"),
     uploadedAt: timestamp("uploaded_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
     index("idx_statements_org").on(table.organizationId),
     index("idx_statements_org_date").on(table.organizationId, table.uploadedAt),
+    index("idx_statements_sha256").on(table.organizationId, table.sha256),
   ]
 );
 

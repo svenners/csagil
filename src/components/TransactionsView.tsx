@@ -23,11 +23,15 @@ import { useLanguage } from "@/lib/LanguageContext";
 interface TransactionsViewProps {
   isAccountant?: boolean;
   initialSearchQuery?: string;
+  statementFilter?: { id: string; fileName: string } | null;
+  onClearStatementFilter?: () => void;
 }
 
 export function TransactionsView({
   isAccountant = false,
   initialSearchQuery = "",
+  statementFilter = null,
+  onClearStatementFilter,
 }: TransactionsViewProps) {
   const { t, formatMoney } = useLanguage();
 
@@ -75,6 +79,9 @@ export function TransactionsView({
         categoryId: categoryFilter,
         q: searchQuery,
       });
+      if (statementFilter?.id) {
+        params.set("statementId", statementFilter.id);
+      }
 
       const res = await fetch(`/api/transactions?${params.toString()}`);
       if (res.ok) {
@@ -104,7 +111,7 @@ export function TransactionsView({
 
   useEffect(() => {
     fetchTransactions();
-  }, [page, selectedYear, selectedMonth, typeFilter, statusFilter, categoryFilter, searchQuery]);
+  }, [page, selectedYear, selectedMonth, typeFilter, statusFilter, categoryFilter, searchQuery, statementFilter?.id]);
 
   useEffect(() => {
     fetchCategories();
@@ -208,6 +215,31 @@ export function TransactionsView({
         </div>
       </div>
 
+      {/* Active Statement Filter Banner */}
+      {statementFilter && (
+        <div className="p-3 bg-[#f0f2da] border border-[#9cb19e] rounded-2xl flex items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2 font-semibold text-[#1a1d17]">
+            <Filter className="w-4 h-4 text-[#2f5c40] shrink-0" />
+            <span>
+              Viewing transactions linked to statement:{" "}
+              <strong className="text-[#2f5c40]">{statementFilter.fileName}</strong>
+            </span>
+          </div>
+          {onClearStatementFilter && (
+            <button
+              onClick={() => {
+                onClearStatementFilter();
+                setPage(1);
+              }}
+              className="px-2.5 py-1 bg-white border border-[#9cb19e] rounded-lg font-bold text-[#2f5c40] hover:bg-[#f6f8df] flex items-center gap-1 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Clear Filter</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Filter Toolbar */}
       <div className="bg-white p-4 rounded-2xl border border-[#bfcbbd]/60 shadow-2xs space-y-3">
         {/* Quick Period Buttons */}
@@ -219,6 +251,7 @@ export function TransactionsView({
               setCategoryFilter("All");
               setTypeFilter("All");
               setStatusFilter("All");
+              onClearStatementFilter?.();
               setPage(1);
             }}
             className={`px-3 py-1.5 rounded-xl border transition-colors ${
