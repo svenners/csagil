@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { Tag, Zap, Plus, Trash2, CheckCircle2, Play, AlertCircle, RefreshCw } from "lucide-react";
+import { Tag, Zap, Plus, Trash2, CheckCircle2, Play, AlertCircle, RefreshCw, Pencil } from "lucide-react";
 import { useLanguage } from "@/lib/LanguageContext";
 
 interface Category {
@@ -51,9 +51,10 @@ export function CategoriesView({ isAccountant = false, defaultSubTab = "categori
 
   // Modal states
   const [showCategoryModal, setShowCategoryModal] = useState(false);
+  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
   const [showRuleModal, setShowRuleModal] = useState(false);
 
-  // New Category form
+  // Category form (create & edit)
   const [catName, setCatName] = useState("");
   const [catBudget, setCatBudget] = useState("");
   const [selectedColorIndex, setSelectedColorIndex] = useState(0);
@@ -67,6 +68,39 @@ export function CategoriesView({ isAccountant = false, defaultSubTab = "categori
 
   // Busy state
   const [submitting, setSubmitting] = useState(false);
+
+  const openNewCategoryModal = () => {
+    setEditingCategoryId(null);
+    setCatName("");
+    setCatBudget("");
+    setSelectedColorIndex(0);
+    setErrorMsg("");
+    setShowCategoryModal(true);
+  };
+
+  const openEditCategoryModal = (cat: Category) => {
+    setEditingCategoryId(cat.id);
+    setCatName(cat.name);
+    setCatBudget(
+      cat.monthlyBudgetCents && cat.monthlyBudgetCents > 0
+        ? (cat.monthlyBudgetCents / 100).toFixed(2)
+        : ""
+    );
+    const matchedColorIdx = PRESET_COLORS.findIndex(
+      (p) => p.color.toLowerCase() === (cat.color || "").toLowerCase()
+    );
+    setSelectedColorIndex(matchedColorIdx >= 0 ? matchedColorIdx : 0);
+    setErrorMsg("");
+    setShowCategoryModal(true);
+  };
+
+  const duplicateCategoryMatch = catName.trim()
+    ? categoriesList.find(
+        (c) =>
+          c.name.trim().toLowerCase() === catName.trim().toLowerCase() &&
+          c.id !== editingCategoryId
+      )
+    : undefined;
 
   const fetchCategoriesAndRules = async () => {
     try {
@@ -94,9 +128,9 @@ export function CategoriesView({ isAccountant = false, defaultSubTab = "categori
     fetchCategoriesAndRules();
   }, []);
 
-  const handleCreateCategory = async (e: React.FormEvent) => {
+  const handleSaveCategory = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!catName.trim()) return;
+    if (!catName.trim() || duplicateCategoryMatch) return;
 
     try {
       setSubmitting(true);
@@ -108,28 +142,34 @@ export function CategoriesView({ isAccountant = false, defaultSubTab = "categori
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: "create_category",
+          action: editingCategoryId ? "update_category" : "create_category",
+          id: editingCategoryId || undefined,
           name: catName.trim(),
           color: preset.color,
           bgColor: preset.bgColor,
           textColor: preset.textColor,
-          monthlyBudgetCents: budgetCents,
+          monthlyBudgetCents: Number.isNaN(budgetCents) ? 0 : budgetCents,
         }),
       });
 
       const data = await res.json();
       if (!res.ok || !data.success) {
-        throw new Error(data.error || "Failed to create category");
+        throw new Error(data.error || "Failed to save category");
       }
 
       setCatName("");
       setCatBudget("");
+      setEditingCategoryId(null);
       setShowCategoryModal(false);
-      setSuccessMsg(t.common.success);
+      setSuccessMsg(
+        editingCategoryId
+          ? `Updated category "${catName.trim()}".`
+          : `Created category "${catName.trim()}".`
+      );
       setTimeout(() => setSuccessMsg(""), 3500);
       fetchCategoriesAndRules();
     } catch (err: any) {
-      setErrorMsg(err.message || "Error creating category");
+      setErrorMsg(err.message || "Error saving category");
     } finally {
       setSubmitting(false);
     }
@@ -307,7 +347,7 @@ export function CategoriesView({ isAccountant = false, defaultSubTab = "categori
             </span>
             {!isAccountant && (
               <button
-                onClick={() => setShowCategoryModal(true)}
+                onClick={openNewCategoryModal}
                 className="flex items-center gap-2 px-4 py-2 bg-[#2f5c40] hover:bg-[#234530] text-white text-xs font-bold rounded-xl shadow-xs transition-colors"
               >
                 <Plus className="w-4 h-4" />
@@ -347,13 +387,22 @@ export function CategoriesView({ isAccountant = false, defaultSubTab = "categori
                           {cat.name}
                         </span>
                         {!isAccountant && (
-                          <button
-                            onClick={() => handleDeleteCategory(cat.id)}
-                            className="p-1 text-zinc-400 hover:text-rose-600 transition-colors"
-                            title={t.common.delete}
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          <div className="flex items-center gap-1">
+                            <button
+                              onClick={() => openEditCategoryModal(cat)}
+                              className="p-1 text-zinc-400 hover:text-[#2f5c40] transition-colors"
+                              title="Edit category"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                            <button
+                              onClick={() => handleDeleteCategory(cat.id)}
+                              className="p-1 text-zinc-400 hover:text-rose-600 transition-colors"
+                              title={t.common.delete}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
                         )}
                       </div>
 
@@ -486,12 +535,14 @@ export function CategoriesView({ isAccountant = false, defaultSubTab = "categori
         </div>
       )}
 
-      {/* MODAL: CREATE CATEGORY */}
+      {/* MODAL: CREATE / EDIT CATEGORY */}
       {showCategoryModal && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 space-y-5 border border-[#e2e8dc]">
-            <h2 className="text-lg font-black text-[#1e2d24]">{t.categories.newCategory}</h2>
-            <form onSubmit={handleCreateCategory} className="space-y-4">
+            <h2 className="text-lg font-black text-[#1e2d24]">
+              {editingCategoryId ? "Edit Category" : t.categories.newCategory}
+            </h2>
+            <form onSubmit={handleSaveCategory} className="space-y-4">
               <div>
                 <label className="block text-xs font-bold text-[#4a5e51] mb-1">
                   {t.categories.name} *
@@ -502,8 +553,22 @@ export function CategoriesView({ isAccountant = false, defaultSubTab = "categori
                   placeholder="e.g. Fornecedores TI / Consultoria"
                   value={catName}
                   onChange={(e) => setCatName(e.target.value)}
-                  className="w-full px-3 py-2 bg-zinc-50 border border-[#d6dfd0] rounded-xl text-xs font-medium focus:outline-hidden focus:border-[#2f5c40]"
+                  className="w-full px-3 py-2 bg-white border border-[#9cb19e] text-[#11140e] rounded-xl text-xs font-semibold focus:outline-hidden focus:border-[#2f5c40]"
                 />
+                {duplicateCategoryMatch && (
+                  <div className="mt-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-900 flex items-center justify-between gap-2">
+                    <span>
+                      &ldquo;{duplicateCategoryMatch.name}&rdquo; already exists.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openEditCategoryModal(duplicateCategoryMatch)}
+                      className="px-2 py-1 rounded-lg bg-amber-600 text-white text-[10px] font-bold hover:bg-amber-700 shrink-0"
+                    >
+                      Edit Existing
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -516,7 +581,7 @@ export function CategoriesView({ isAccountant = false, defaultSubTab = "categori
                   placeholder="0.00"
                   value={catBudget}
                   onChange={(e) => setCatBudget(e.target.value)}
-                  className="w-full px-3 py-2 bg-zinc-50 border border-[#d6dfd0] rounded-xl text-xs font-medium focus:outline-hidden focus:border-[#2f5c40]"
+                  className="w-full px-3 py-2 bg-white border border-[#9cb19e] text-[#11140e] rounded-xl text-xs font-semibold focus:outline-hidden focus:border-[#2f5c40]"
                 />
               </div>
 
@@ -549,14 +614,17 @@ export function CategoriesView({ isAccountant = false, defaultSubTab = "categori
               <div className="flex items-center justify-end gap-3 pt-3">
                 <button
                   type="button"
-                  onClick={() => setShowCategoryModal(false)}
+                  onClick={() => {
+                    setShowCategoryModal(false);
+                    setEditingCategoryId(null);
+                  }}
                   className="px-4 py-2 text-xs font-bold text-[#4a5e51] hover:text-[#1e2d24]"
                 >
                   {t.common.cancel}
                 </button>
                 <button
                   type="submit"
-                  disabled={submitting}
+                  disabled={submitting || Boolean(duplicateCategoryMatch)}
                   className="px-5 py-2 bg-[#2f5c40] hover:bg-[#234530] text-white text-xs font-bold rounded-xl shadow-xs transition-colors disabled:opacity-50"
                 >
                   {submitting ? t.common.loading : t.common.save}
@@ -583,7 +651,7 @@ export function CategoriesView({ isAccountant = false, defaultSubTab = "categori
                   placeholder="e.g. AWS, POSTO, UBER, GOOGLE"
                   value={ruleKeyword}
                   onChange={(e) => setRuleKeyword(e.target.value)}
-                  className="w-full px-3 py-2 bg-zinc-50 border border-[#d6dfd0] rounded-xl text-xs font-mono font-medium focus:outline-hidden focus:border-[#2f5c40]"
+                  className="w-full px-3 py-2 bg-white border border-[#9cb19e] text-[#11140e] rounded-xl text-xs font-mono font-semibold focus:outline-hidden focus:border-[#2f5c40]"
                 />
               </div>
 
@@ -595,12 +663,12 @@ export function CategoriesView({ isAccountant = false, defaultSubTab = "categori
                   <select
                     value={ruleField}
                     onChange={(e) => setRuleField(e.target.value)}
-                    className="w-full px-3 py-2 bg-zinc-50 border border-[#d6dfd0] rounded-xl text-xs font-medium focus:outline-hidden focus:border-[#2f5c40]"
+                    className="w-full px-3 py-2 bg-white border border-[#9cb19e] text-[#11140e] rounded-xl text-xs font-semibold focus:outline-hidden focus:border-[#2f5c40]"
                   >
-                    <option value="all">{t.rules.fields.all}</option>
-                    <option value="merchant">{t.rules.fields.merchant}</option>
-                    <option value="description">{t.rules.fields.description}</option>
-                    <option value="filename">{t.rules.fields.filename}</option>
+                    <option value="all" className="text-[#11140e] bg-white">{t.rules.fields.all}</option>
+                    <option value="merchant" className="text-[#11140e] bg-white">{t.rules.fields.merchant}</option>
+                    <option value="description" className="text-[#11140e] bg-white">{t.rules.fields.description}</option>
+                    <option value="filename" className="text-[#11140e] bg-white">{t.rules.fields.filename}</option>
                   </select>
                 </div>
 
@@ -611,12 +679,12 @@ export function CategoriesView({ isAccountant = false, defaultSubTab = "categori
                   <select
                     value={ruleType}
                     onChange={(e) => setRuleType(e.target.value)}
-                    className="w-full px-3 py-2 bg-zinc-50 border border-[#d6dfd0] rounded-xl text-xs font-medium focus:outline-hidden focus:border-[#2f5c40]"
+                    className="w-full px-3 py-2 bg-white border border-[#9cb19e] text-[#11140e] rounded-xl text-xs font-semibold focus:outline-hidden focus:border-[#2f5c40]"
                   >
-                    <option value="contains">{t.rules.types.contains}</option>
-                    <option value="exact">{t.rules.types.exact}</option>
-                    <option value="starts_with">{t.rules.types.starts_with}</option>
-                    <option value="regex">{t.rules.types.regex}</option>
+                    <option value="contains" className="text-[#11140e] bg-white">{t.rules.types.contains}</option>
+                    <option value="exact" className="text-[#11140e] bg-white">{t.rules.types.exact}</option>
+                    <option value="starts_with" className="text-[#11140e] bg-white">{t.rules.types.starts_with}</option>
+                    <option value="regex" className="text-[#11140e] bg-white">{t.rules.types.regex}</option>
                   </select>
                 </div>
               </div>
@@ -629,10 +697,10 @@ export function CategoriesView({ isAccountant = false, defaultSubTab = "categori
                   required
                   value={ruleTargetCat}
                   onChange={(e) => setRuleTargetCat(e.target.value)}
-                  className="w-full px-3 py-2 bg-zinc-50 border border-[#d6dfd0] rounded-xl text-xs font-medium focus:outline-hidden focus:border-[#2f5c40]"
+                  className="w-full px-3 py-2 bg-white border border-[#9cb19e] text-[#11140e] rounded-xl text-xs font-semibold focus:outline-hidden focus:border-[#2f5c40]"
                 >
                   {categoriesList.map((cat) => (
-                    <option key={cat.id} value={cat.id}>
+                    <option key={cat.id} value={cat.id} className="text-[#11140e] bg-white">
                       {cat.name}
                     </option>
                   ))}

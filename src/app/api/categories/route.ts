@@ -1,11 +1,12 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, connection } from "next/server";
 import { getAuthContext, assertCanMutate } from "@/lib/auth";
 import { db } from "@/db";
 import { categories, categoryRules, transactions } from "@/db/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, ilike, ne } from "drizzle-orm";
 import { findMatchingCategoryRule } from "@/lib/categoryRulesEngine";
 
 export async function GET() {
+  await connection();
   try {
     const auth = await getAuthContext();
     if (!auth) {
@@ -33,6 +34,7 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  await connection();
   try {
     const auth = await getAuthContext();
     if (!auth) {
@@ -47,19 +49,78 @@ export async function POST(req: NextRequest) {
     // Action 1: Create Category
     if (action === "create_category") {
       const { name, icon = "folder", color = "#4a7c59", bgColor = "#e8ead1", textColor = "#2f5c40", monthlyBudgetCents = 0, description } = body;
-      const catId = `cat-${Date.now()}`;
+      const trimmedName = String(name || "").trim();
+      if (!trimmedName) {
+        return NextResponse.json({ error: "Category name is required." }, { status: 400 });
+      }
+
+      const duplicate = await db.query.categories.findFirst({
+        where: and(
+          eq(categories.organizationId, auth.organizationId),
+          ilike(categories.name, trimmedName)
+        ),
+      });
+      if (duplicate) {
+        return NextResponse.json(
+          {
+            error: `Category "${duplicate.name}" already exists. Click the Edit icon on "${duplicate.name}" to change its color or budget, or choose a different name.`,
+          },
+          { status: 409 }
+        );
+      }
+
+      const catId = `cat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       await db.insert(categories).values({
         id: catId,
         organizationId: auth.organizationId,
-        name: name.trim(),
+        name: trimmedName,
         icon,
         color,
         bgColor,
         textColor,
-        monthlyBudgetCents,
+        monthlyBudgetCents: Number.isFinite(Number(monthlyBudgetCents)) ? Math.round(Number(monthlyBudgetCents)) : 0,
         description,
       });
       return NextResponse.json({ success: true, id: catId });
+    }
+
+    // Action 1b: Update Existing Category
+    if (action === "update_category") {
+      const { id, name, color, bgColor, textColor, monthlyBudgetCents, description } = body;
+      const trimmedName = String(name || "").trim();
+      if (!id || !trimmedName) {
+        return NextResponse.json({ error: "Category ID and name are required." }, { status: 400 });
+      }
+
+      const duplicate = await db.query.categories.findFirst({
+        where: and(
+          eq(categories.organizationId, auth.organizationId),
+          ilike(categories.name, trimmedName),
+          ne(categories.id, id)
+        ),
+      });
+      if (duplicate) {
+        return NextResponse.json(
+          { error: `Another category named "${duplicate.name}" already exists.` },
+          { status: 409 }
+        );
+      }
+
+      await db
+        .update(categories)
+        .set({
+          name: trimmedName,
+          ...(color ? { color } : {}),
+          ...(bgColor ? { bgColor } : {}),
+          ...(textColor ? { textColor } : {}),
+          ...(monthlyBudgetCents !== undefined
+            ? { monthlyBudgetCents: Number.isFinite(Number(monthlyBudgetCents)) ? Math.round(Number(monthlyBudgetCents)) : 0 }
+            : {}),
+          ...(description !== undefined ? { description } : {}),
+        })
+        .where(and(eq(categories.id, id), eq(categories.organizationId, auth.organizationId)));
+
+      return NextResponse.json({ success: true, id });
     }
 
     // Action 2: Create Category Rule
@@ -153,11 +214,19 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ error: "Unknown action" }, { status: 400 });
   } catch (error: any) {
+    const pgCode = error?.code || error?.cause?.code;
+    if (pgCode === "23505") {
+      return NextResponse.json(
+        { error: "A category with this name already exists in your workspace." },
+        { status: 409 }
+      );
+    }
     return NextResponse.json({ error: error.message || "Failed to process category action" }, { status: 500 });
   }
 }
 
 export async function DELETE(req: NextRequest) {
+  await connection();
   try {
     const auth = await getAuthContext();
     if (!auth) {
