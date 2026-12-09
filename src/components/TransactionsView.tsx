@@ -17,7 +17,10 @@ import {
   StickyNote,
   X,
   ShieldAlert,
-  ArrowUpDown
+  ArrowUpDown,
+  Pencil,
+  Zap,
+  CheckCircle2
 } from "lucide-react";
 import { useLanguage } from "@/lib/LanguageContext";
 
@@ -56,6 +59,25 @@ export function TransactionsView({
   // Modals
   const [showAddModal, setShowAddModal] = useState(false);
   const [categoriesList, setCategoriesList] = useState<any[]>([]);
+  const [actionBanner, setActionBanner] = useState<string | null>(null);
+
+  // Edit Transaction & Create Rule Modal state
+  const [editingTx, setEditingTx] = useState<any | null>(null);
+  const [editTxDate, setEditTxDate] = useState("");
+  const [editMerchant, setEditMerchant] = useState("");
+  const [editDesc, setEditDesc] = useState("");
+  const [editAmount, setEditAmount] = useState("");
+  const [editType, setEditType] = useState<"debit" | "credit">("debit");
+  const [editCategoryId, setEditCategoryId] = useState("");
+  const [editStatus, setEditStatus] = useState<"Cleared" | "Pending" | "Flagged">("Cleared");
+  const [editAccountName, setEditAccountName] = useState("");
+  const [editNotes, setEditNotes] = useState("");
+  const [createRuleFromTx, setCreateRuleFromTx] = useState(false);
+  const [ruleKeyword, setRuleKeyword] = useState("");
+  const [ruleMatchField, setRuleMatchField] = useState<"all" | "merchant" | "description">("all");
+  const [ruleMatchType, setRuleMatchType] = useState<"contains" | "exact" | "starts_with">("contains");
+  const [ruleApplyExisting, setRuleApplyExisting] = useState(true);
+  const [savingEdit, setSavingEdit] = useState(false);
 
   // Form state for new transaction
   const [newTxDate, setNewTxDate] = useState("2026-01-01");
@@ -157,6 +179,123 @@ export function TransactionsView({
     const res = await fetch(`/api/transactions?id=${id}`, { method: "DELETE" });
     if (res.ok) {
       fetchTransactions();
+    }
+  };
+
+  const handleQuickCategoryChange = async (txId: string, newCatId: string) => {
+    try {
+      const res = await fetch("/api/transactions", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: txId, categoryId: newCatId || null }),
+      });
+      if (res.ok) {
+        const matchedCat = categoriesList.find((c) => c.id === newCatId);
+        setTransactions((prev) =>
+          prev.map((tx) =>
+            tx.id === txId
+              ? {
+                  ...tx,
+                  categoryId: newCatId || null,
+                  categoryName: matchedCat?.name || null,
+                  categoryColor: matchedCat?.color || null,
+                  categoryBgColor: matchedCat?.bgColor || null,
+                  categoryTextColor: matchedCat?.textColor || null,
+                }
+              : tx
+          )
+        );
+      } else {
+        const err = await res.json();
+        alert(`Error updating category: ${err.error}`);
+      }
+    } catch (err: any) {
+      alert(`Network error: ${err.message}`);
+    }
+  };
+
+  const openEditModal = (tx: any, focusRule = false) => {
+    setEditingTx(tx);
+    setEditTxDate(tx.txDate || "");
+    setEditMerchant(tx.merchant || "");
+    setEditDesc(tx.description || "");
+    setEditAmount((Math.abs(Number(tx.amountCents || 0)) / 100).toFixed(2));
+    setEditType(tx.type === "credit" || Number(tx.amountCents) >= 0 ? "credit" : "debit");
+    setEditCategoryId(tx.categoryId || "");
+    setEditStatus(tx.status || "Cleared");
+    setEditAccountName(tx.accountName || "");
+    setEditNotes(tx.notes || "");
+    setCreateRuleFromTx(focusRule);
+    setRuleKeyword(tx.merchant || tx.description || "");
+    setRuleMatchField("all");
+    setRuleMatchType("contains");
+    setRuleApplyExisting(true);
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTx) return;
+
+    try {
+      setSavingEdit(true);
+      setActionBanner(null);
+
+      const amountFloat = parseFloat(editAmount.replace(",", "."));
+      const amountCents = !isNaN(amountFloat) ? Math.round(amountFloat * 100) : undefined;
+
+      const patchRes = await fetch("/api/transactions", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: editingTx.id,
+          txDate: editTxDate,
+          merchant: editMerchant,
+          description: editDesc,
+          amountCents,
+          type: editType,
+          categoryId: editCategoryId || null,
+          status: editStatus,
+          accountName: editAccountName,
+          notes: editNotes || null,
+        }),
+      });
+
+      if (!patchRes.ok) {
+        const err = await patchRes.json();
+        alert(`Error saving transaction: ${err.error}`);
+        return;
+      }
+
+      let bannerMsg = `Updated "${editMerchant}".`;
+
+      if (createRuleFromTx && ruleKeyword.trim() && editCategoryId) {
+        const ruleRes = await fetch("/api/categories", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "create_rule",
+            keyword: ruleKeyword.trim(),
+            matchField: ruleMatchField,
+            matchType: ruleMatchType,
+            targetCategoryId: editCategoryId,
+            applyToExisting: ruleApplyExisting,
+          }),
+        });
+        if (ruleRes.ok) {
+          const ruleJson = await ruleRes.json();
+          bannerMsg = ruleApplyExisting
+            ? `Saved "${editMerchant}" & created rule "${ruleKeyword.trim()}" (${ruleJson.updatedCount || 0} matching transactions updated).`
+            : `Saved "${editMerchant}" & created rule "${ruleKeyword.trim()}".`;
+        }
+      }
+
+      setEditingTx(null);
+      setActionBanner(bannerMsg);
+      await fetchTransactions();
+    } catch (err: any) {
+      alert(`Save error: ${err.message}`);
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -384,6 +523,22 @@ export function TransactionsView({
         </div>
       </div>
 
+      {/* Action feedback banner */}
+      {actionBanner && (
+        <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-2xl flex items-center justify-between gap-2 text-xs font-semibold text-emerald-900">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{actionBanner}</span>
+          </div>
+          <button
+            onClick={() => setActionBanner(null)}
+            className="p-1 rounded-lg hover:bg-emerald-100"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Transactions Table */}
       <div className="bg-white rounded-2xl border border-[#bfcbbd]/60 shadow-2xs overflow-hidden">
         <div className="overflow-x-auto">
@@ -395,10 +550,10 @@ export function TransactionsView({
                 <th className="py-3 px-4">Description</th>
                 <th className="py-3 px-4">Category</th>
                 <th className="py-3 px-4">Statement</th>
-                <th className="py-3 px-4">Account</th>
                 <th className="py-3 px-4 text-right">Amount</th>
                 <th className="py-3 px-4 text-center">Status</th>
                 {!isAccountant && <th className="py-3 px-4 text-center">Actions</th>}
+                <th className="py-3 px-4">Account</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#bfcbbd]/30 font-medium">
@@ -422,21 +577,39 @@ export function TransactionsView({
                     <td className="py-3 px-4 text-[#495a4f] max-w-xs truncate" title={tx.description}>
                       {tx.description}
                     </td>
-                    <td className="py-3 px-4">
-                      <span
-                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold"
-                        style={{
-                          backgroundColor: tx.categoryBgColor || "#f3f4f6",
-                          color: tx.categoryTextColor || "#374151",
-                        }}
-                      >
-                        {tx.categoryName || "Unassigned"}
-                      </span>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      {!isAccountant ? (
+                        <select
+                          value={tx.categoryId || ""}
+                          onChange={(e) => handleQuickCategoryChange(tx.id, e.target.value)}
+                          title="Quick-assign category"
+                          className="px-2 py-1 rounded-lg border border-[#9cb19e]/70 bg-white text-[#11140e] text-[11px] font-semibold max-w-[155px] truncate focus:border-[#2f5c40] focus:outline-none"
+                        >
+                          <option value="" className="text-[#11140e] bg-white">
+                            Unassigned
+                          </option>
+                          {categoriesList.map((c) => (
+                            <option key={c.id} value={c.id} className="text-[#11140e] bg-white">
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span
+                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold"
+                          style={{
+                            backgroundColor: tx.categoryBgColor || "#f3f4f6",
+                            color: tx.categoryTextColor || "#374151",
+                          }}
+                        >
+                          {tx.categoryName || "Unassigned"}
+                        </span>
+                      )}
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">
                       {tx.statementId && tx.statementFileName ? (
                         tx.statementHasArchive ? (
-                          <div className="inline-flex items-center gap-1 max-w-[190px]">
+                          <div className="inline-flex items-center gap-1 max-w-[180px]">
                             <a
                               href={`/api/statements?viewId=${encodeURIComponent(tx.statementId)}`}
                               target="_blank"
@@ -460,7 +633,7 @@ export function TransactionsView({
                               setPage(1);
                             }}
                             title={`Linked to ${tx.statementFileName} (no PDF archived yet — click to filter by this statement)`}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#f8fae5] hover:bg-[#f0f2da] border border-[#bfcbbd] text-[#495a4f] rounded-lg text-[10px] font-semibold transition-colors max-w-[170px] truncate"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#f8fae5] hover:bg-[#f0f2da] border border-[#bfcbbd] text-[#495a4f] rounded-lg text-[10px] font-semibold transition-colors max-w-[165px] truncate"
                           >
                             <FileText className="w-3 h-3 shrink-0 text-[#78897d]" />
                             <span className="truncate">{tx.statementFileName}</span>
@@ -470,7 +643,6 @@ export function TransactionsView({
                         <span className="text-[#9cb19e]">&mdash;</span>
                       )}
                     </td>
-                    <td className="py-3 px-4 text-[#78897d] whitespace-nowrap">{tx.accountName}</td>
                     <td
                       className={`py-3 px-4 text-right font-black whitespace-nowrap ${
                         tx.amountCents >= 0 ? "text-emerald-700" : "text-rose-700"
@@ -478,7 +650,7 @@ export function TransactionsView({
                     >
                       {formatMoney(tx.amountCents)}
                     </td>
-                    <td className="py-3 px-4 text-center">
+                    <td className="py-3 px-4 text-center whitespace-nowrap">
                       <span
                         className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
                           tx.status === "Cleared"
@@ -492,16 +664,33 @@ export function TransactionsView({
                       </span>
                     </td>
                     {!isAccountant && (
-                      <td className="py-3 px-4 text-center">
-                        <button
-                          onClick={() => handleDelete(tx.id)}
-                          className="p-1 rounded-lg text-rose-600 hover:bg-rose-50 transition-colors"
-                          title="Delete transaction"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                      <td className="py-3 px-4 text-center whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            onClick={() => openEditModal(tx, false)}
+                            className="p-1 rounded-lg text-[#2f5c40] hover:bg-[#f0f2da] transition-colors"
+                            title="Edit transaction & assign category"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => openEditModal(tx, true)}
+                            className="p-1 rounded-lg text-amber-700 hover:bg-amber-50 transition-colors"
+                            title="Create auto-category rule from this transaction"
+                          >
+                            <Zap className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => handleDelete(tx.id)}
+                            className="p-1 rounded-lg text-rose-600 hover:bg-rose-50 transition-colors"
+                            title="Delete transaction"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </td>
                     )}
+                    <td className="py-3 px-4 text-[#78897d] whitespace-nowrap">{tx.accountName}</td>
                   </tr>
                 ))
               )}
@@ -707,6 +896,233 @@ export function TransactionsView({
                   className="px-4 py-2 bg-[#4a7c59] text-white rounded-xl font-bold hover:bg-[#2f5c40]"
                 >
                   Save Entry
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Transaction & Assign Category / Create Rule Modal */}
+      {editingTx && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-[#bfcbbd] shadow-xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base text-[#1a1d17] flex items-center gap-2">
+                <Pencil className="w-4 h-4 text-[#2f5c40]" />
+                <span>Edit Transaction &amp; Category Rule</span>
+              </h3>
+              <button
+                onClick={() => setEditingTx(null)}
+                className="p-1 rounded-lg text-[#78897d] hover:bg-[#f0f2da]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEdit} className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-[#495a4f] mb-1">Date</label>
+                  <input
+                    type="date"
+                    value={editTxDate}
+                    onChange={(e) => setEditTxDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#9cb19e] bg-white text-[#11140e] font-semibold"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-[#495a4f] mb-1">Status</label>
+                  <select
+                    value={editStatus}
+                    onChange={(e) => setEditStatus(e.target.value as any)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#9cb19e] bg-white text-[#11140e] font-semibold"
+                  >
+                    <option value="Cleared" className="text-[#11140e] bg-white">{t.ledger.cleared}</option>
+                    <option value="Pending" className="text-[#11140e] bg-white">{t.ledger.pending}</option>
+                    <option value="Flagged" className="text-[#11140e] bg-white">{t.ledger.flagged}</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#495a4f] mb-1">Merchant / Favorecido</label>
+                <input
+                  type="text"
+                  value={editMerchant}
+                  onChange={(e) => setEditMerchant(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-[#9cb19e] bg-white text-[#11140e] font-semibold"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#495a4f] mb-1">Description</label>
+                <input
+                  type="text"
+                  value={editDesc}
+                  onChange={(e) => setEditDesc(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-[#9cb19e] bg-white text-[#11140e] font-semibold"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-[#495a4f] mb-1">Amount (BRL)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={editAmount}
+                    onChange={(e) => setEditAmount(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#9cb19e] bg-white text-[#11140e] font-mono font-semibold"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-[#495a4f] mb-1">Type</label>
+                  <select
+                    value={editType}
+                    onChange={(e) => setEditType(e.target.value as any)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#9cb19e] bg-white text-[#11140e] font-semibold"
+                  >
+                    <option value="debit" className="text-[#11140e] bg-white">Expense / Débito</option>
+                    <option value="credit" className="text-[#11140e] bg-white">Revenue / Crédito</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#495a4f] mb-1">Category</label>
+                <select
+                  value={editCategoryId}
+                  onChange={(e) => setEditCategoryId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-[#9cb19e] bg-white text-[#11140e] font-semibold"
+                >
+                  <option value="" className="text-[#11140e] bg-white">Unassigned (Sem Categoria)</option>
+                  {categoriesList.map((c) => (
+                    <option key={c.id} value={c.id} className="text-[#11140e] bg-white">
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#495a4f] mb-1">Account</label>
+                <input
+                  type="text"
+                  value={editAccountName}
+                  onChange={(e) => setEditAccountName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-[#9cb19e] bg-white text-[#11140e] font-semibold"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#495a4f] mb-1">Notes</label>
+                <textarea
+                  rows={2}
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  placeholder="Optional audit note..."
+                  className="w-full px-3 py-2 rounded-xl border border-[#9cb19e] bg-white text-[#11140e] font-medium"
+                />
+              </div>
+
+              {/* Create Auto-Category Rule Panel */}
+              <div className="p-3.5 bg-[#f8fae5] border border-[#9cb19e]/70 rounded-xl space-y-3">
+                <label className="flex items-center gap-2 font-bold text-[#2f5c40] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={createRuleFromTx}
+                    onChange={(e) => setCreateRuleFromTx(e.target.checked)}
+                    className="w-4 h-4 rounded accent-[#2f5c40]"
+                  />
+                  <Zap className="w-3.5 h-3.5 text-amber-600" />
+                  <span>Also save an automatic category rule for similar transactions</span>
+                </label>
+
+                {createRuleFromTx && (
+                  <div className="space-y-2.5 pl-6">
+                    {!editCategoryId && (
+                      <p className="text-[11px] font-semibold text-amber-800">
+                        Select a target Category above to create this rule.
+                      </p>
+                    )}
+                    <div>
+                      <label className="block text-[10px] font-bold text-[#495a4f] uppercase mb-1">
+                        Rule Keyword
+                      </label>
+                      <input
+                        type="text"
+                        value={ruleKeyword}
+                        onChange={(e) => setRuleKeyword(e.target.value)}
+                        placeholder="e.g. CLARO RES or PG LUZ/GAS"
+                        className="w-full px-2.5 py-1.5 rounded-xl border border-[#9cb19e] bg-white text-[#11140e] font-semibold"
+                        required={createRuleFromTx}
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold text-[#495a4f] uppercase mb-1">
+                          Match Field
+                        </label>
+                        <select
+                          value={ruleMatchField}
+                          onChange={(e) => setRuleMatchField(e.target.value as any)}
+                          className="w-full px-2.5 py-1.5 rounded-xl border border-[#9cb19e] bg-white text-[#11140e] font-semibold"
+                        >
+                          <option value="all" className="text-[#11140e] bg-white">All Fields</option>
+                          <option value="merchant" className="text-[#11140e] bg-white">Merchant</option>
+                          <option value="description" className="text-[#11140e] bg-white">Description</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-[#495a4f] uppercase mb-1">
+                          Match Type
+                        </label>
+                        <select
+                          value={ruleMatchType}
+                          onChange={(e) => setRuleMatchType(e.target.value as any)}
+                          className="w-full px-2.5 py-1.5 rounded-xl border border-[#9cb19e] bg-white text-[#11140e] font-semibold"
+                        >
+                          <option value="contains" className="text-[#11140e] bg-white">Contains</option>
+                          <option value="exact" className="text-[#11140e] bg-white">Exact</option>
+                          <option value="starts_with" className="text-[#11140e] bg-white">Starts With</option>
+                        </select>
+                      </div>
+                    </div>
+                    <label className="flex items-center gap-2 text-[11px] font-semibold text-[#1a1d17] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={ruleApplyExisting}
+                        onChange={(e) => setRuleApplyExisting(e.target.checked)}
+                        className="w-3.5 h-3.5 rounded accent-[#2f5c40]"
+                      />
+                      <span>Apply this rule retroactively to all matching transactions in the ledger</span>
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-[#bfcbbd]/40">
+                <button
+                  type="button"
+                  onClick={() => setEditingTx(null)}
+                  className="px-4 py-2 border border-[#bfcbbd] rounded-xl font-bold text-[#495a4f]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit || (createRuleFromTx && (!editCategoryId || !ruleKeyword.trim()))}
+                  className="px-4 py-2 bg-[#2f5c40] text-white rounded-xl font-bold hover:bg-[#1f3e2b] disabled:opacity-50"
+                >
+                  {savingEdit
+                    ? "Saving..."
+                    : createRuleFromTx
+                    ? "Save & Create Rule"
+                    : "Save Changes"}
                 </button>
               </div>
             </form>

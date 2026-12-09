@@ -240,6 +240,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  await connection();
   try {
     const auth = await getAuthContext();
     if (!auth) {
@@ -249,7 +250,20 @@ export async function PATCH(req: NextRequest) {
     assertCanMutate(auth);
 
     const body = await req.json();
-    const { id, categoryId, status, notes, googleDriveUrl, googleDriveFileName } = body;
+    const {
+      id,
+      txDate,
+      merchant,
+      description,
+      amountCents,
+      type,
+      accountName,
+      categoryId,
+      status,
+      notes,
+      googleDriveUrl,
+      googleDriveFileName,
+    } = body;
 
     if (!id) {
       return NextResponse.json({ error: "Transaction ID is required" }, { status: 400 });
@@ -264,7 +278,20 @@ export async function PATCH(req: NextRequest) {
     }
 
     const updates: any = { updatedAt: new Date() };
-    if (categoryId !== undefined) updates.categoryId = categoryId;
+    if (txDate !== undefined && txDate) updates.txDate = txDate;
+    if (merchant !== undefined && merchant.trim()) updates.merchant = merchant.trim();
+    if (description !== undefined) updates.description = description.trim() || existing.merchant;
+    if (accountName !== undefined && accountName.trim()) updates.accountName = accountName.trim();
+    if (type !== undefined && (type === "credit" || type === "debit")) updates.type = type;
+    if (amountCents !== undefined && !isNaN(Number(amountCents))) {
+      const effectiveType = updates.type || existing.type;
+      const absAmt = Math.abs(Math.round(Number(amountCents)));
+      updates.amountCents = effectiveType === "credit" ? absAmt : -absAmt;
+    } else if (updates.type && updates.type !== existing.type) {
+      const absAmt = Math.abs(Number(existing.amountCents));
+      updates.amountCents = updates.type === "credit" ? absAmt : -absAmt;
+    }
+    if (categoryId !== undefined) updates.categoryId = categoryId || null;
     if (status !== undefined) updates.status = status;
     if (notes !== undefined) updates.notes = notes;
     if (googleDriveUrl !== undefined) updates.googleDriveUrl = googleDriveUrl;
