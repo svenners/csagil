@@ -13,6 +13,7 @@ import {
 } from "@/db/schema";
 import { eq, and, gt, inArray } from "drizzle-orm";
 import { generateSessionToken, hashSessionToken } from "./password";
+import { COOKIE_PATH } from "./basePath";
 
 export type UserRole = "owner" | "editor" | "accountant";
 
@@ -165,7 +166,7 @@ export async function createUserSession(userId: string) {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
-    path: "/",
+    path: COOKIE_PATH,
     maxAge: SESSION_TTL_SECONDS,
   });
 }
@@ -182,9 +183,9 @@ export async function destroyUserSession() {
     await db.delete(sessions).where(eq(sessions.tokenHash, tokenHash));
   }
 
-  cookieStore.delete(SESSION_COOKIE_NAME);
-  cookieStore.delete("csagil_active_role");
-  cookieStore.delete("csagil_active_org_id");
+  cookieStore.delete({ name: SESSION_COOKIE_NAME, path: COOKIE_PATH });
+  cookieStore.delete({ name: "csagil_active_role", path: COOKIE_PATH });
+  cookieStore.delete({ name: "csagil_active_org_id", path: COOKIE_PATH });
 }
 
 /**

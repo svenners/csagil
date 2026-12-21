@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse, connection } from "next/server";
 import { getAuthContext } from "@/lib/auth";
+import { COOKIE_PATH } from "@/lib/basePath";
 import { cookies } from "next/headers";
 
 export async function POST(req: NextRequest) {
@@ -14,16 +15,17 @@ export async function POST(req: NextRequest) {
     const cookieStore = await cookies();
 
     if (role === "reset" || !role) {
-      cookieStore.delete("csagil_active_role");
+      cookieStore.delete({ name: "csagil_active_role", path: COOKIE_PATH });
       return NextResponse.json({ success: true, activeRole: "owner", isAccountant: false });
     }
 
     if (role === "accountant" || role === "editor" || role === "owner") {
       cookieStore.set("csagil_active_role", role, {
-        path: "/",
+        path: COOKIE_PATH,
         maxAge: 60 * 60 * 24 * 7, // 7 days
         httpOnly: true,
         sameSite: "lax",
+        secure: process.env.NODE_ENV === "production",
       });
       return NextResponse.json({
         success: true,

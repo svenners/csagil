@@ -20,6 +20,7 @@ import {
   Check
 } from "lucide-react";
 import { useLanguage } from "@/lib/LanguageContext";
+import { withBasePath } from "@/lib/basePath";
 
 interface SettingsViewProps {
   isAccountant?: boolean;
@@ -66,7 +67,7 @@ export function SettingsView({ isAccountant = false }: SettingsViewProps) {
   const fetchMembers = async () => {
     try {
       setLoadingMembers(true);
-      const res = await fetch("/api/organization/members");
+      const res = await fetch(withBasePath("/api/organization/members"));
       if (res.ok) {
         const data = await res.json();
         setMembers(data.members || []);
@@ -92,7 +93,7 @@ export function SettingsView({ isAccountant = false }: SettingsViewProps) {
     try {
       setInviting(true);
       setInviteSuccessMsg(null);
-      const res = await fetch("/api/organization/members", {
+      const res = await fetch(withBasePath("/api/organization/members"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -121,7 +122,7 @@ export function SettingsView({ isAccountant = false }: SettingsViewProps) {
 
   const handleChangeRole = async (userId: string, newRole: "editor" | "accountant") => {
     try {
-      const res = await fetch("/api/organization/members", {
+      const res = await fetch(withBasePath("/api/organization/members"), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userId, role: newRole }),
@@ -140,7 +141,7 @@ export function SettingsView({ isAccountant = false }: SettingsViewProps) {
   const handleDeleteMember = async (userId: string, email: string) => {
     if (!confirm(`Remove access for ${email}?`)) return;
     try {
-      const res = await fetch(`/api/organization/members?userId=${userId}`, {
+      const res = await fetch(withBasePath(`/api/organization/members?userId=${userId}`), {
         method: "DELETE",
       });
       if (res.ok) {
@@ -156,7 +157,7 @@ export function SettingsView({ isAccountant = false }: SettingsViewProps) {
 
   const handleRevokeInvite = async (inviteId: string) => {
     try {
-      const res = await fetch(`/api/organization/members?inviteId=${inviteId}`, {
+      const res = await fetch(withBasePath(`/api/organization/members?inviteId=${inviteId}`), {
         method: "DELETE",
       });
       if (res.ok) {
@@ -170,7 +171,7 @@ export function SettingsView({ isAccountant = false }: SettingsViewProps) {
   const handleSwitchSimulatedRole = async (targetRole: "accountant" | "reset") => {
     try {
       setSwitchingRole(true);
-      const res = await fetch("/api/auth/switch-role", {
+      const res = await fetch(withBasePath("/api/auth/switch-role"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ role: targetRole }),
@@ -194,7 +195,7 @@ export function SettingsView({ isAccountant = false }: SettingsViewProps) {
       const text = await file.text();
       const json = JSON.parse(text);
 
-      const res = await fetch("/api/migrate", {
+      const res = await fetch(withBasePath("/api/migrate"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(json),

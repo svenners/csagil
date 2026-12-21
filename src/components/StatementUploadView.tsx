@@ -28,6 +28,7 @@ import {
   StatementSortField,
   sortStatements,
 } from "@/lib/balanceReconciler";
+import { withBasePath } from "@/lib/basePath";
 
 interface StatementUploadProps {
   isAccountant?: boolean;
@@ -164,7 +165,7 @@ export function StatementUploadView({
   const fetchTrackerData = async () => {
     try {
       setLoading(true);
-      const res = await fetch("/api/statements");
+      const res = await fetch(withBasePath("/api/statements"));
       if (res.ok) {
         const json = await res.json();
         setStatements(json.statements || []);
@@ -236,7 +237,7 @@ export function StatementUploadView({
       formData.append("file", file);
       formData.append("action", "parse");
 
-      const res = await fetch("/api/statements", {
+      const res = await fetch(withBasePath("/api/statements"), {
         method: "POST",
         body: formData,
       });
@@ -295,7 +296,7 @@ export function StatementUploadView({
         if (openingCents !== null) formData.append("openingBalanceCents", String(openingCents));
         if (closingCents !== null) formData.append("closingBalanceCents", String(closingCents));
 
-        const res = await fetch("/api/statements", {
+        const res = await fetch(withBasePath("/api/statements"), {
           method: "POST",
           body: formData,
         });
@@ -363,7 +364,7 @@ export function StatementUploadView({
       if (openingCents !== null) formData.append("openingBalanceCents", String(openingCents));
       if (closingCents !== null) formData.append("closingBalanceCents", String(closingCents));
 
-      const res = await fetch("/api/statements", {
+      const res = await fetch(withBasePath("/api/statements"), {
         method: "POST",
         body: formData,
       });
@@ -395,7 +396,7 @@ export function StatementUploadView({
     try {
       setSyncingLegacy(true);
       setFeedbackBanner(null);
-      const res = await fetch("/api/statements", {
+      const res = await fetch(withBasePath("/api/statements"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "sync_legacy" }),
@@ -428,7 +429,7 @@ export function StatementUploadView({
 
     try {
       const res = await fetch(
-        `/api/statements?id=${encodeURIComponent(stmt.id)}&rollback=${isLegacy ? "false" : "true"}`,
+        withBasePath(`/api/statements?id=${encodeURIComponent(stmt.id)}&rollback=${isLegacy ? "false" : "true"}`),
         { method: "DELETE" }
       );
       if (res.ok) {
@@ -461,7 +462,7 @@ export function StatementUploadView({
     if (!editingStmt) return;
     try {
       setSavingEdit(true);
-      const res = await fetch("/api/statements", {
+      const res = await fetch(withBasePath("/api/statements"), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -527,7 +528,7 @@ export function StatementUploadView({
           )}
 
           <a
-            href="/api/closing-pack"
+            href={withBasePath("/api/closing-pack")}
             download
             className="py-2 px-3 bg-white border border-[#bfcbbd] text-[#1a1d17] rounded-xl text-xs font-bold hover:bg-[#f6f8df] transition-colors flex items-center gap-1.5 shadow-2xs"
           >
@@ -1304,7 +1305,7 @@ export function StatementUploadView({
 
                             {stmt.hasArchive && (
                               <a
-                                href={`/api/statements?downloadId=${encodeURIComponent(stmt.id)}`}
+                                href={withBasePath(`/api/statements?downloadId=${encodeURIComponent(stmt.id)}`)}
                                 download
                                 className="p-1.5 rounded-lg text-[#495a4f] hover:bg-[#f0f2da] hover:text-[#2f5c40]"
                                 title="Download original archived statement file"

@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useLanguage } from "@/lib/LanguageContext";
 import { formatDocument, formatAccessKey } from "@/lib/brazilianFiscal";
+import { withBasePath } from "@/lib/basePath";
 
 interface InvoicingViewProps {
   isAccountant?: boolean;
@@ -47,7 +48,7 @@ export function InvoicingView({ isAccountant = false }: InvoicingViewProps) {
   const fetchData = async () => {
     try {
       setLoading(true);
-      const res = await fetch("/api/invoicing");
+      const res = await fetch(withBasePath("/api/invoicing"));
       if (res.ok) {
         const json = await res.json();
         setInvoices(json.invoices || []);
@@ -98,7 +99,7 @@ export function InvoicingView({ isAccountant = false }: InvoicingViewProps) {
       ],
     };
 
-    const res = await fetch("/api/invoicing", {
+    const res = await fetch(withBasePath("/api/invoicing"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -114,7 +115,7 @@ export function InvoicingView({ isAccountant = false }: InvoicingViewProps) {
   };
 
   const handleSyncToLedger = async (invId: string) => {
-    const res = await fetch("/api/invoicing", {
+    const res = await fetch(withBasePath("/api/invoicing"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "sync_to_ledger", invoiceId: invId }),
