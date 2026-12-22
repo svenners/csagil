@@ -7,7 +7,7 @@ This guide covers deploying **CS AGIL Finance** (`svenners/csagil`) on the same 
 | :--- | :--- | :--- | :--- |
 | UK Ledger (`svenners/csltd_ledger`) | `~/uk-ledger-v2` | `127.0.0.1:3000` | `https://finance.charltonshaw.co.uk` |
 | CS Agil (`svenners/csagil`) | `~/csagil` | `127.0.0.1:3001` | `https://finance.charltonshaw.co.uk/brasil` |
-| CS Agil PostgreSQL 16 | Docker network only | Not exposed on host | Internal (`postgres:5432`) |
+| CS Agil PostgreSQL 18 | Docker network only | Not exposed on host | Internal (`postgres:5432`) |
 
 ## 2. Initial Server Setup (One-Time)
 ```bash
