@@ -18,6 +18,7 @@ import {
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip } from "recharts";
 import { useLanguage } from "@/lib/LanguageContext";
 import { NavTab } from "./Sidebar";
+import { withBasePath } from "@/lib/basePath";
 
 interface DashboardProps {
   setActiveTab: (tab: NavTab) => void;
@@ -65,7 +66,7 @@ export function DashboardView({ setActiveTab, isAccountant = false }: DashboardP
     async function fetchReports() {
       try {
         setLoading(true);
-        let url = `/api/reports?period=${period}`;
+        let url = withBasePath(`/api/reports?period=${period}`);
         if (period === "month") {
           url += `&year=${selectedYear}&month=${selectedMonth}`;
         } else if (period === "year") {

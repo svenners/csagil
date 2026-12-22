@@ -13,8 +13,15 @@ import {
 } from "@/db/schema";
 import { eq, and, gt, inArray } from "drizzle-orm";
 import { generateSessionToken, hashSessionToken } from "./password";
+import { COOKIE_PATH } from "./basePath";
 
 export type UserRole = "owner" | "editor" | "accountant";
+
+export function isSecureCookie(): boolean {
+  if (process.env.COOKIE_SECURE === "false") return false;
+  if (process.env.COOKIE_SECURE === "true") return true;
+  return process.env.NODE_ENV === "production";
+}
 
 export interface WorkspaceSummary {
   id: string;
@@ -164,8 +171,8 @@ export async function createUserSession(userId: string) {
   cookieStore.set(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
+    secure: isSecureCookie(),
+    path: COOKIE_PATH,
     maxAge: SESSION_TTL_SECONDS,
   });
 }
@@ -182,9 +189,16 @@ export async function destroyUserSession() {
     await db.delete(sessions).where(eq(sessions.tokenHash, tokenHash));
   }
 
-  cookieStore.delete(SESSION_COOKIE_NAME);
-  cookieStore.delete("csagil_active_role");
-  cookieStore.delete("csagil_active_org_id");
+  const clearOptions = {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    secure: isSecureCookie(),
+    path: COOKIE_PATH,
+    maxAge: 0,
+  };
+  cookieStore.set(SESSION_COOKIE_NAME, "", clearOptions);
+  cookieStore.set("csagil_active_role", "", clearOptions);
+  cookieStore.set("csagil_active_org_id", "", clearOptions);
 }
 
 /**

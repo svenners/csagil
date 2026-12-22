@@ -18,6 +18,7 @@ import {
   X
 } from "lucide-react";
 import { useLanguage } from "@/lib/LanguageContext";
+import { withBasePath } from "@/lib/basePath";
 
 export type NavTab = "dashboard" | "transactions" | "invoicing" | "categories" | "rules" | "upload" | "reports" | "settings";
 
@@ -135,11 +136,11 @@ export function Sidebar({
               <button
                 onClick={async () => {
                   try {
-                    await fetch("/api/auth/logout", { method: "POST" });
+                    await fetch(withBasePath("/api/auth/logout"), { method: "POST" });
                   } catch (e) {
                     console.error(e);
                   }
-                  window.location.href = "/login";
+                  window.location.href = withBasePath("/login");
                 }}
                 className="p-1.5 rounded-lg text-[#9cb1a2] hover:text-white hover:bg-[#2d4233] transition-colors shrink-0"
                 title="Sign Out"

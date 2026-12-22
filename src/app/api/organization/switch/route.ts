@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse, connection } from "next/server";
-import { getAuthContext } from "@/lib/auth";
+import { getAuthContext, isSecureCookie } from "@/lib/auth";
+import { COOKIE_PATH } from "@/lib/basePath";
 import { cookies } from "next/headers";
 import { db } from "@/db";
 import { organizationMembers } from "@/db/schema";
@@ -32,10 +33,11 @@ export async function POST(req: NextRequest) {
 
     const cookieStore = await cookies();
     cookieStore.set("csagil_active_org_id", organizationId, {
-      path: "/",
+      path: COOKIE_PATH,
       maxAge: 60 * 60 * 24 * 30, // 30 days
       httpOnly: true,
       sameSite: "lax",
+      secure: isSecureCookie(),
     });
 
     return NextResponse.json({ success: true, activeOrgId: organizationId });

@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { Tag, Zap, Plus, Trash2, CheckCircle2, Play, AlertCircle, RefreshCw, Pencil, ArrowRight, X, AlertTriangle } from "lucide-react";
 import { useLanguage } from "@/lib/LanguageContext";
+import { withBasePath } from "@/lib/basePath";
 
 interface Category {
   id: string;
@@ -154,7 +155,7 @@ export function CategoriesView({
     try {
       setLoading(true);
       setErrorMsg("");
-      const res = await fetch("/api/categories");
+      const res = await fetch(withBasePath("/api/categories"));
       const data = await res.json();
       if (data.success) {
         setCategoriesList(data.categories || []);
@@ -187,7 +188,7 @@ export function CategoriesView({
       const preset = PRESET_COLORS[selectedColorIndex];
       const budgetCents = catBudget ? Math.round(parseFloat(catBudget.replace(",", ".")) * 100) : 0;
 
-      const res = await fetch("/api/categories", {
+      const res = await fetch(withBasePath("/api/categories"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -229,7 +230,7 @@ export function CategoriesView({
     if (!window.confirm(t.categories.deleteConfirm)) return;
 
     try {
-      const res = await fetch(`/api/categories?categoryId=${encodeURIComponent(id)}`, {
+      const res = await fetch(withBasePath(`/api/categories?categoryId=${encodeURIComponent(id)}`), {
         method: "DELETE",
       });
       const data = await res.json();
@@ -276,7 +277,7 @@ export function CategoriesView({
       setSubmitting(true);
       setErrorMsg("");
 
-      const res = await fetch("/api/categories", {
+      const res = await fetch(withBasePath("/api/categories"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -318,7 +319,7 @@ export function CategoriesView({
     try {
       setPreviewLoadingId(ruleId);
       setErrorMsg("");
-      const res = await fetch("/api/categories", {
+      const res = await fetch(withBasePath("/api/categories"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "preview_rule", ruleId }),
@@ -343,7 +344,7 @@ export function CategoriesView({
     try {
       setSubmitting(true);
       setErrorMsg("");
-      const res = await fetch("/api/categories", {
+      const res = await fetch(withBasePath("/api/categories"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -376,7 +377,7 @@ export function CategoriesView({
     if (!window.confirm("Delete this automated categorization rule?")) return;
 
     try {
-      const res = await fetch(`/api/categories?ruleId=${encodeURIComponent(id)}`, {
+      const res = await fetch(withBasePath(`/api/categories?ruleId=${encodeURIComponent(id)}`), {
         method: "DELETE",
       });
       const data = await res.json();
@@ -396,7 +397,7 @@ export function CategoriesView({
     try {
       setSubmitting(true);
       setErrorMsg("");
-      const res = await fetch("/api/categories", {
+      const res = await fetch(withBasePath("/api/categories"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "apply_rules_to_ledger" }),

@@ -15,6 +15,7 @@ import {
   Calendar,
 } from "lucide-react";
 import { useLanguage } from "@/lib/LanguageContext";
+import { withBasePath } from "@/lib/basePath";
 
 export interface ReceiptCandidateItem {
   driveFileId: string;
@@ -118,7 +119,7 @@ export function ReceiptResolutionModal({
         if (q.trim()) params.set("q", q.trim());
         if (txDate) params.set("txDate", txDate);
         if (amountCents !== undefined) params.set("amountCents", String(Math.abs(amountCents)));
-        const res = await fetch(`/api/receipts?${params.toString()}`);
+        const res = await fetch(withBasePath(`/api/receipts?${params.toString()}`));
         if (res.ok) {
           const json = await res.json();
           setCatalogResults(json.files || []);
@@ -146,7 +147,7 @@ export function ReceiptResolutionModal({
   ) => {
     try {
       setBusyTxId(transactionId);
-      const res = await fetch("/api/receipts", {
+      const res = await fetch(withBasePath("/api/receipts"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -174,7 +175,7 @@ export function ReceiptResolutionModal({
   const handleDismiss = async (transactionId: string, merchant: string) => {
     try {
       setBusyTxId(transactionId);
-      const res = await fetch("/api/receipts", {
+      const res = await fetch(withBasePath("/api/receipts"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -196,7 +197,7 @@ export function ReceiptResolutionModal({
   const handleUnlink = async (transactionId: string, merchant: string) => {
     try {
       setBusyTxId(transactionId);
-      const res = await fetch("/api/receipts", {
+      const res = await fetch(withBasePath("/api/receipts"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

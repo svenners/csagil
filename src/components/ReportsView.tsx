@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import { Download, TrendingUp, Store, PiggyBank, FileText, ArrowRight, Calendar } from "lucide-react";
 import { ResponsiveContainer, AreaChart, Area, BarChart, Bar, XAxis, YAxis, Tooltip, Line } from "recharts";
 import { useLanguage } from "@/lib/LanguageContext";
+import { withBasePath } from "@/lib/basePath";
 
 export function ReportsView() {
   const { t, formatMoney } = useLanguage();
@@ -15,7 +16,7 @@ export function ReportsView() {
     async function fetchReports() {
       try {
         setLoading(true);
-        const res = await fetch(`/api/reports?period=${period}`);
+        const res = await fetch(withBasePath(`/api/reports?period=${period}`));
         if (res.ok) {
           const json = await res.json();
           setData(json);
@@ -81,7 +82,7 @@ export function ReportsView() {
 
           {/* Monthly Closing Pack Download Button */}
           <a
-            href="/api/closing-pack"
+            href={withBasePath("/api/closing-pack")}
             download
             className="py-2 px-3 bg-[#4a7c59] text-white rounded-xl text-xs font-bold hover:bg-[#2f5c40] transition-colors flex items-center gap-1.5 shadow-2xs"
           >
