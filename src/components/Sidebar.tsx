@@ -135,12 +135,15 @@ export function Sidebar({
               </div>
               <button
                 onClick={async () => {
+                  let redirectTo = withBasePath("/login");
                   try {
-                    await fetch(withBasePath("/api/auth/logout"), { method: "POST" });
+                    const res = await fetch(withBasePath("/api/auth/logout"), { method: "POST" });
+                    const data = await res.json().catch(() => ({}));
+                    if (data?.redirectTo) redirectTo = data.redirectTo;
                   } catch (e) {
                     console.error(e);
                   }
-                  window.location.href = withBasePath("/login");
+                  window.location.href = redirectTo;
                 }}
                 className="p-1.5 rounded-lg text-[#9cb1a2] hover:text-white hover:bg-[#2d4233] transition-colors shrink-0"
                 title="Sign Out"

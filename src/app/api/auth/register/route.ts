@@ -14,6 +14,13 @@ import {
 export async function POST(req: NextRequest) {
   await connection();
   try {
+    if (process.env.TRUST_PROXY_AUTH === "true") {
+      return NextResponse.json(
+        { error: "User registration is managed centrally in the Finance Portal." },
+        { status: 403 }
+      );
+    }
+
     const { email, password, companyName } = await req.json();
 
     if (!email || !String(email).includes("@")) {

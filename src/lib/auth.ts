@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { db } from "@/db";
 import {
   users,
@@ -12,7 +12,7 @@ import {
   categoryRules,
 } from "@/db/schema";
 import { eq, and, gt, inArray } from "drizzle-orm";
-import { generateSessionToken, hashSessionToken } from "./password";
+import { generateSessionToken, hashPassword, hashSessionToken } from "./password";
 import { COOKIE_PATH } from "./basePath";
 
 export type UserRole = "owner" | "editor" | "accountant";
@@ -320,9 +320,152 @@ async function getDevAuthContext(): Promise<AuthContext> {
 }
 
 /**
- * Resolves current user and their active organization from Neon PostgreSQL sessions or DEV_AUTH_BYPASS
+ * Resolves authenticated user from trusted Caddy forward_auth headers when TRUST_PROXY_AUTH=true.
+ * Auto-provisions/links the user in Postgres and syncs their portal role to the active organization.
+ */
+async function resolveProxyAuthContext(): Promise<AuthContext | null> {
+  const hdrs = await headers();
+  const rawEmail = hdrs.get("x-auth-user-email")?.trim().toLowerCase();
+  if (!rawEmail || !rawEmail.includes("@")) return null;
+
+  const rawName = hdrs.get("x-auth-user-name")?.trim() || rawEmail.split("@")[0];
+  const rawRole = hdrs.get("x-auth-user-role")?.trim().toLowerCase() || "";
+  const portalRole: UserRole =
+    rawRole === "owner" || rawRole === "editor" || rawRole === "accountant"
+      ? rawRole
+      : "accountant";
+
+  let user = await db.query.users.findFirst({
+    where: eq(users.email, rawEmail),
+  });
+
+  if (!user) {
+    const newUserId = `u-${crypto.randomUUID()}`;
+    const unusablePassword = await hashPassword(crypto.randomBytes(32).toString("hex"));
+    await db
+      .insert(users)
+      .values({
+        id: newUserId,
+        email: rawEmail,
+        name: rawName,
+        passwordHash: unusablePassword,
+      })
+      .onConflictDoNothing();
+    user = await db.query.users.findFirst({
+      where: eq(users.email, rawEmail),
+    });
+    if (!user) return null;
+  }
+
+  await syncUserInvitesAndMemberships(user.id, user.email);
+
+  let allMemberships = await db.query.organizationMembers.findMany({
+    where: eq(organizationMembers.userId, user.id),
+  });
+
+  if (allMemberships.length === 0) {
+    // Attach authorized SSO user to the primary existing organization (preserving migrated data)
+    let primaryOrg = await db.query.organizations.findFirst();
+    if (!primaryOrg) {
+      const newOrgId = DEFAULT_DEV_ORG_ID;
+      await db
+        .insert(organizations)
+        .values({
+          id: newOrgId,
+          name: "Charlton Shaw Agil Finance",
+          slug: "csagil-default",
+          currency: "BRL",
+          locale: "pt-BR",
+        })
+        .onConflictDoNothing();
+      await seedDefaultOrganizationData(newOrgId);
+      primaryOrg = await db.query.organizations.findFirst();
+    }
+
+    if (primaryOrg) {
+      await db
+        .insert(organizationMembers)
+        .values({
+          organizationId: primaryOrg.id,
+          userId: user.id,
+          email: user.email,
+          role: portalRole,
+        })
+        .onConflictDoNothing();
+
+      allMemberships = await db.query.organizationMembers.findMany({
+        where: eq(organizationMembers.userId, user.id),
+      });
+    }
+  }
+
+  if (allMemberships.length === 0) return null;
+
+  const cookieStore = await cookies();
+  const activeOrgCookie = cookieStore.get("csagil_active_org_id")?.value;
+  const activeMember =
+    (activeOrgCookie && allMemberships.find((m) => m.organizationId === activeOrgCookie)) ||
+    allMemberships[0];
+
+  // Keep organization_members role in sync with Finance Portal role
+  if (activeMember.role !== portalRole) {
+    await db
+      .update(organizationMembers)
+      .set({ role: portalRole })
+      .where(
+        and(
+          eq(organizationMembers.organizationId, activeMember.organizationId),
+          eq(organizationMembers.userId, user.id)
+        )
+      );
+  }
+
+  const allOrgIds = allMemberships.map((m) => m.organizationId);
+  const orgsList =
+    allOrgIds.length > 0
+      ? await db.query.organizations.findMany({
+          where: inArray(organizations.id, allOrgIds),
+        })
+      : [];
+
+  const availableWorkspaces: WorkspaceSummary[] = allMemberships.map((m) => {
+    const org = orgsList.find((o) => o.id === m.organizationId);
+    return {
+      id: m.organizationId,
+      name: org?.name || "Workspace",
+      role: m.organizationId === activeMember.organizationId ? portalRole : m.role,
+    };
+  });
+
+  const activeOrg = orgsList.find((o) => o.id === activeMember.organizationId);
+  const simulatedRole = cookieStore.get("csagil_active_role")?.value as UserRole | undefined;
+  const effectiveRole =
+    portalRole === "owner" &&
+    simulatedRole &&
+    ["owner", "editor", "accountant"].includes(simulatedRole)
+      ? simulatedRole
+      : portalRole;
+
+  return {
+    userId: user.id,
+    email: user.email,
+    organizationId: activeMember.organizationId,
+    organizationName: activeOrg?.name || "Charlton Shaw Agil Finance",
+    role: effectiveRole,
+    isAccountant: effectiveRole === "accountant",
+    availableWorkspaces,
+  };
+}
+
+/**
+ * Resolves current user and their active organization from trusted proxy auth, PostgreSQL sessions, or DEV_AUTH_BYPASS
  */
 export async function getAuthContext(): Promise<AuthContext | null> {
+  if (process.env.TRUST_PROXY_AUTH === "true") {
+    const proxyAuth = await resolveProxyAuthContext();
+    if (proxyAuth) return proxyAuth;
+  }
+
   const cookieStore = await cookies();
   const rawSessionToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
 
