@@ -4,6 +4,7 @@ import React from "react";
 import { Search, Menu, HardDrive, ShieldCheck, Globe, Bell, Building2, X } from "lucide-react";
 import { useLanguage } from "@/lib/LanguageContext";
 import { NavTab } from "./Sidebar";
+import { withBasePath } from "@/lib/basePath";
 
 interface HeaderProps {
   activeTab: NavTab;
@@ -102,7 +103,7 @@ export function Header({
               value={currentOrganizationId}
               onChange={async (e) => {
                 const orgId = e.target.value;
-                await fetch("/api/organization/switch", {
+                await fetch(withBasePath("/api/organization/switch"), {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ organizationId: orgId }),

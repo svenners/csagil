@@ -10,6 +10,7 @@ import { CategoriesView } from "@/components/CategoriesView";
 import { StatementUploadView } from "@/components/StatementUploadView";
 import { ReportsView } from "@/components/ReportsView";
 import { SettingsView } from "@/components/SettingsView";
+import { withBasePath } from "@/lib/basePath";
 
 export default function Home() {
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
@@ -27,9 +28,9 @@ export default function Home() {
   useEffect(() => {
     async function checkAuth() {
       try {
-        const res = await fetch("/api/auth/me");
+        const res = await fetch(withBasePath("/api/auth/me"));
         if (res.status === 401) {
-          window.location.href = "/login";
+          window.location.href = withBasePath("/login");
           return;
         }
         if (res.ok) {
@@ -41,7 +42,7 @@ export default function Home() {
             setOrganizationName(data.organizationName || "CS Agil Finance");
             setAvailableWorkspaces(data.availableWorkspaces || []);
           } else {
-            window.location.href = "/login";
+            window.location.href = withBasePath("/login");
             return;
           }
         }

@@ -31,6 +31,7 @@ import {
   type PendingReceiptReview,
   type ManualPickerTransaction,
 } from "@/components/ReceiptResolutionModal";
+import { withBasePath } from "@/lib/basePath";
 
 interface TransactionsViewProps {
   isAccountant?: boolean;
@@ -172,7 +173,7 @@ export function TransactionsView({
         params.set("statementId", statementFilter.id);
       }
 
-      const res = await fetch(`/api/transactions?${params.toString()}`);
+      const res = await fetch(withBasePath(`/api/transactions?${params.toString()}`));
       if (res.ok) {
         const json = await res.json();
         setTransactions(json.data || []);
@@ -188,7 +189,7 @@ export function TransactionsView({
 
   const fetchCategories = async () => {
     try {
-      const res = await fetch("/api/categories");
+      const res = await fetch(withBasePath("/api/categories"));
       if (res.ok) {
         const json = await res.json();
         setCategoriesList(json.categories || []);
@@ -200,7 +201,7 @@ export function TransactionsView({
 
   const fetchReceiptSummary = async () => {
     try {
-      const res = await fetch("/api/receipts");
+      const res = await fetch(withBasePath("/api/receipts"));
       if (res.ok) {
         const json = await res.json();
         if (json.stats) setReceiptStats(json.stats);
@@ -227,7 +228,7 @@ export function TransactionsView({
     const amountFloat = parseFloat(newAmount.replace(",", "."));
     const amountCents = Math.round(amountFloat * 100);
 
-    const res = await fetch("/api/transactions", {
+    const res = await fetch(withBasePath("/api/transactions"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -254,7 +255,7 @@ export function TransactionsView({
 
   const handleDelete = async (id: string) => {
     if (!confirm("Are you sure you want to delete this transaction record?")) return;
-    const res = await fetch(`/api/transactions?id=${id}`, { method: "DELETE" });
+    const res = await fetch(withBasePath(`/api/transactions?id=${id}`), { method: "DELETE" });
     if (res.ok) {
       fetchTransactions();
     }
@@ -262,7 +263,7 @@ export function TransactionsView({
 
   const handleQuickCategoryChange = async (txId: string, newCatId: string) => {
     try {
-      const res = await fetch("/api/transactions", {
+      const res = await fetch(withBasePath("/api/transactions"), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: txId, categoryId: newCatId || null }),
@@ -321,7 +322,7 @@ export function TransactionsView({
       const amountFloat = parseFloat(editAmount.replace(",", "."));
       const amountCents = !isNaN(amountFloat) ? Math.round(amountFloat * 100) : undefined;
 
-      const patchRes = await fetch("/api/transactions", {
+      const patchRes = await fetch(withBasePath("/api/transactions"), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -347,7 +348,7 @@ export function TransactionsView({
       let bannerMsg = `Updated "${editMerchant}".`;
 
       if (createRuleFromTx && ruleKeyword.trim() && editCategoryId) {
-        const ruleRes = await fetch("/api/categories", {
+        const ruleRes = await fetch(withBasePath("/api/categories"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -449,7 +450,7 @@ export function TransactionsView({
         }
       }
 
-      const res = await fetch("/api/transactions", {
+      const res = await fetch(withBasePath("/api/transactions"), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -485,8 +486,7 @@ export function TransactionsView({
 
     try {
       setSavingBulk(true);
-      const res = await fetch(
-        `/api/transactions?ids=${encodeURIComponent(selectedTxIds.join(","))}`,
+      const res = await fetch(withBasePath(`/api/transactions?ids=${encodeURIComponent(selectedTxIds.join(","))}`),
         { method: "DELETE" }
       );
       const json = await res.json();
@@ -579,7 +579,7 @@ export function TransactionsView({
           )}
 
           <a
-            href="/api/closing-pack"
+            href={withBasePath("/api/closing-pack")}
             download
             className="py-2 px-3 bg-white border border-[#bfcbbd] text-[#1a1d17] rounded-xl text-xs font-bold hover:bg-[#f6f8df] transition-colors flex items-center gap-1.5 shadow-2xs"
           >
@@ -978,7 +978,7 @@ export function TransactionsView({
                         tx.statementHasArchive ? (
                           <div className="inline-flex items-center gap-1 max-w-[180px]">
                             <a
-                              href={`/api/statements?viewId=${encodeURIComponent(tx.statementId)}`}
+                              href={withBasePath(`/api/statements?viewId=${encodeURIComponent(tx.statementId)}`)}
                               target="_blank"
                               rel="noreferrer"
                               title={`Open statement: ${tx.statementFileName}`}
