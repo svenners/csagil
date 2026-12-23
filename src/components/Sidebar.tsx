@@ -41,20 +41,42 @@ export function Sidebar({
 }: SidebarProps) {
   const { t, locale, setLocale } = useLanguage();
 
-  const navItems: { id: NavTab; label: string; icon: any }[] = [
+  const mainNavItems: { id: NavTab; label: string; icon: any }[] = [
     { id: "dashboard", label: t.nav.dashboard, icon: LayoutDashboard },
     { id: "transactions", label: t.nav.transactions, icon: Receipt },
     { id: "invoicing", label: t.nav.invoicing, icon: FileText },
-    { id: "categories", label: t.nav.categories, icon: Tag },
-    { id: "rules", label: t.nav.rules, icon: Zap },
     { id: "upload", label: t.nav.upload, icon: UploadCloud },
     { id: "reports", label: t.nav.reports, icon: BarChart3 },
+  ];
+
+  const configNavItems: { id: NavTab; label: string; icon: any }[] = [
+    { id: "categories", label: t.nav.categories, icon: Tag },
+    { id: "rules", label: t.nav.rules, icon: Zap },
     { id: "settings", label: t.nav.settings, icon: Settings },
   ];
 
   const handleSelectTab = (tab: NavTab) => {
     setActiveTab(tab);
     setIsOpenMobile(false);
+  };
+
+  const renderNavButton = (item: { id: NavTab; label: string; icon: any }) => {
+    const Icon = item.icon;
+    const isActive = activeTab === item.id;
+    return (
+      <button
+        key={item.id}
+        onClick={() => handleSelectTab(item.id)}
+        className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium text-xs transition-colors ${
+          isActive
+            ? "bg-[#4a7c59] text-white shadow-xs font-semibold"
+            : "text-[#c2d3c7] hover:bg-[#2d4233] hover:text-white"
+        }`}
+      >
+        <Icon className={`w-4 h-4 ${isActive ? "text-white" : "text-[#8ea494]"}`} />
+        <span>{item.label}</span>
+      </button>
+    );
   };
 
   return (
@@ -101,25 +123,17 @@ export function Sidebar({
         )}
 
         {/* Navigation Items */}
-        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => handleSelectTab(item.id)}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium text-xs transition-colors ${
-                  isActive
-                    ? "bg-[#4a7c59] text-white shadow-xs font-semibold"
-                    : "text-[#c2d3c7] hover:bg-[#2d4233] hover:text-white"
-                }`}
-              >
-                <Icon className={`w-4 h-4 ${isActive ? "text-white" : "text-[#8ea494]"}`} />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
+        <nav className="flex-1 px-3 py-4 flex flex-col justify-between gap-4 overflow-y-auto">
+          <div className="space-y-1">
+            {mainNavItems.map(renderNavButton)}
+          </div>
+
+          <div className="pt-3 border-t border-[#314838] space-y-1">
+            <p className="px-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#78897d]">
+              {locale === "pt-BR" ? "Configuração" : "Configuration"}
+            </p>
+            {configNavItems.map(renderNavButton)}
+          </div>
         </nav>
 
         {/* Language Switcher & Footer */}

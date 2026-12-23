@@ -883,7 +883,7 @@ export function TransactionsView({
             <thead>
               <tr className="bg-[#f0f2da] border-b border-[#bfcbbd]/60 text-[#495a4f] font-bold uppercase tracking-wider text-[10px]">
                 {!isAccountant && (
-                  <th className="py-3 pl-4 pr-2 w-9">
+                  <th className="py-3 pl-3 pr-1.5 w-8">
                     <input
                       type="checkbox"
                       checked={allVisibleSelected}
@@ -893,28 +893,27 @@ export function TransactionsView({
                     />
                   </th>
                 )}
-                <th className="py-3 px-4">Date</th>
-                <th className="py-3 px-4">Merchant / Favorecido</th>
-                <th className="py-3 px-4">Description</th>
-                <th className="py-3 px-4">Category</th>
-                <th className="py-3 px-4">Statement</th>
-                <th className="py-3 px-4">Receipt</th>
-                <th className="py-3 px-4 text-right">Amount</th>
-                <th className="py-3 px-4 text-center">Status</th>
-                {!isAccountant && <th className="py-3 px-4 text-center">Actions</th>}
-                <th className="py-3 px-4">Account</th>
+                <th className="py-3 px-2.5 text-left">Actions</th>
+                <th className="py-3 px-2.5">Date</th>
+                <th className="py-3 px-2.5">Merchant / Favorecido</th>
+                <th className="py-3 px-2.5">Description</th>
+                <th className="py-3 px-2.5">Category</th>
+                <th className="py-3 px-2.5">Receipt</th>
+                <th className="py-3 px-2.5 text-right">Amount</th>
+                <th className="py-3 px-2.5 text-center">Status</th>
+                <th className="py-3 px-2.5">Account</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#bfcbbd]/30 font-medium">
               {loading ? (
                 <tr>
-                  <td colSpan={isAccountant ? 9 : 11} className="py-12 text-center text-[#78897d]">
+                  <td colSpan={isAccountant ? 9 : 10} className="py-12 text-center text-[#78897d]">
                     Loading transactions...
                   </td>
                 </tr>
               ) : transactions.length === 0 ? (
                 <tr>
-                  <td colSpan={isAccountant ? 9 : 11} className="py-12 text-center text-[#78897d]">
+                  <td colSpan={isAccountant ? 9 : 10} className="py-12 text-center text-[#78897d]">
                     {t.ledger.noTransactions}
                   </td>
                 </tr>
@@ -929,7 +928,7 @@ export function TransactionsView({
                     }`}
                   >
                     {!isAccountant && (
-                      <td className="py-3 pl-4 pr-2 w-9">
+                      <td className="py-2.5 pl-3 pr-1.5 w-8">
                         <input
                           type="checkbox"
                           checked={isSelected}
@@ -939,18 +938,79 @@ export function TransactionsView({
                         />
                       </td>
                     )}
-                    <td className="py-3 px-4 whitespace-nowrap text-[#495a4f]">{tx.txDate}</td>
-                    <td className="py-3 px-4 font-bold text-[#1a1d17]">{tx.merchant}</td>
-                    <td className="py-3 px-4 text-[#495a4f] max-w-xs truncate" title={tx.description}>
+                    <td className="py-2.5 px-2.5 whitespace-nowrap">
+                      <div className="inline-flex items-center gap-0.5">
+                        {!isAccountant && (
+                          <>
+                            <button
+                              onClick={() => openEditModal(tx, false)}
+                              className="p-1 rounded-lg text-[#2f5c40] hover:bg-[#f0f2da] transition-colors"
+                              title="Edit transaction & assign category"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => openEditModal(tx, true)}
+                              className="p-1 rounded-lg text-amber-700 hover:bg-amber-50 transition-colors"
+                              title="Create auto-category rule from this transaction"
+                            >
+                              <Zap className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => handleDelete(tx.id)}
+                              className="p-1 rounded-lg text-rose-600 hover:bg-rose-50 transition-colors"
+                              title="Delete transaction"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                        {tx.statementId && tx.statementFileName ? (
+                          tx.statementHasArchive ? (
+                            <a
+                              href={withBasePath(`/api/statements?viewId=${encodeURIComponent(tx.statementId)}`)}
+                              target="_blank"
+                              rel="noreferrer"
+                              title={`Open statement: ${tx.statementFileName}`}
+                              className="p-1 rounded-lg text-sky-700 hover:bg-sky-50 transition-colors"
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                            </a>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSelectStatementFilter?.({
+                                  id: tx.statementId,
+                                  fileName: tx.statementFileName,
+                                });
+                                setPage(1);
+                              }}
+                              title={`Linked to ${tx.statementFileName} (no PDF archived yet — click to filter by this statement)`}
+                              className="p-1 rounded-lg text-[#78897d] hover:bg-[#f0f2da] transition-colors"
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                            </button>
+                          )
+                        ) : isAccountant ? (
+                          <span className="text-[#9cb19e]">&mdash;</span>
+                        ) : null}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-2.5 whitespace-nowrap text-[#495a4f]">{tx.txDate}</td>
+                    <td className="py-2.5 px-2.5 font-bold text-[#1a1d17] max-w-[150px] truncate" title={tx.merchant}>
+                      {tx.merchant}
+                    </td>
+                    <td className="py-2.5 px-2.5 text-[#495a4f] max-w-[180px] truncate" title={tx.description}>
                       {tx.description}
                     </td>
-                    <td className="py-3 px-4 whitespace-nowrap">
+                    <td className="py-2.5 px-2.5 whitespace-nowrap">
                       {!isAccountant ? (
                         <select
                           value={tx.categoryId || ""}
                           onChange={(e) => handleQuickCategoryChange(tx.id, e.target.value)}
                           title="Quick-assign category"
-                          className="px-2 py-1 rounded-lg border border-[#9cb19e]/70 bg-white text-[#11140e] text-[11px] font-semibold max-w-[155px] truncate focus:border-[#2f5c40] focus:outline-none"
+                          className="px-2 py-1 rounded-lg border border-[#9cb19e]/70 bg-white text-[#11140e] text-[11px] font-semibold max-w-[135px] truncate focus:border-[#2f5c40] focus:outline-none"
                         >
                           <option value="" className="text-[#11140e] bg-white">
                             Unassigned
@@ -963,7 +1023,7 @@ export function TransactionsView({
                         </select>
                       ) : (
                         <span
-                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold"
                           style={{
                             backgroundColor: tx.categoryBgColor || "#f3f4f6",
                             color: tx.categoryTextColor || "#374151",
@@ -973,47 +1033,10 @@ export function TransactionsView({
                         </span>
                       )}
                     </td>
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      {tx.statementId && tx.statementFileName ? (
-                        tx.statementHasArchive ? (
-                          <div className="inline-flex items-center gap-1 max-w-[180px]">
-                            <a
-                              href={withBasePath(`/api/statements?viewId=${encodeURIComponent(tx.statementId)}`)}
-                              target="_blank"
-                              rel="noreferrer"
-                              title={`Open statement: ${tx.statementFileName}`}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#f0f2da] hover:bg-[#e1e6c3] border border-[#9cb19e]/70 text-[#2f5c40] rounded-lg text-[10px] font-bold transition-colors truncate"
-                            >
-                              <FileText className="w-3 h-3 shrink-0" />
-                              <span className="truncate">{tx.statementFileName}</span>
-                              <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-75" />
-                            </a>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onSelectStatementFilter?.({
-                                id: tx.statementId,
-                                fileName: tx.statementFileName,
-                              });
-                              setPage(1);
-                            }}
-                            title={`Linked to ${tx.statementFileName} (no PDF archived yet — click to filter by this statement)`}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#f8fae5] hover:bg-[#f0f2da] border border-[#bfcbbd] text-[#495a4f] rounded-lg text-[10px] font-semibold transition-colors max-w-[165px] truncate"
-                          >
-                            <FileText className="w-3 h-3 shrink-0 text-[#78897d]" />
-                            <span className="truncate">{tx.statementFileName}</span>
-                          </button>
-                        )
-                      ) : (
-                        <span className="text-[#9cb19e]">&mdash;</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 whitespace-nowrap">
+                    <td className="py-2.5 px-2.5 whitespace-nowrap">
                       <div className="flex flex-col items-start gap-1">
                         {tx.googleDriveUrl && tx.googleDriveFileName ? (
-                          <div className="inline-flex items-center gap-1 max-w-[185px]">
+                          <div className="inline-flex items-center gap-1 max-w-[135px]">
                             <a
                               href={tx.googleDriveUrl}
                               target="_blank"
@@ -1073,13 +1096,13 @@ export function TransactionsView({
                       </div>
                     </td>
                     <td
-                      className={`py-3 px-4 text-right font-black whitespace-nowrap ${
+                      className={`py-2.5 px-2.5 text-right font-black whitespace-nowrap ${
                         tx.amountCents >= 0 ? "text-emerald-700" : "text-rose-700"
                       }`}
                     >
                       {formatMoney(tx.amountCents)}
                     </td>
-                    <td className="py-3 px-4 text-center whitespace-nowrap">
+                    <td className="py-2.5 px-2.5 text-center whitespace-nowrap">
                       <span
                         className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
                           tx.status === "Cleared"
@@ -1092,34 +1115,9 @@ export function TransactionsView({
                         {tx.status}
                       </span>
                     </td>
-                    {!isAccountant && (
-                      <td className="py-3 px-4 text-center whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            onClick={() => openEditModal(tx, false)}
-                            className="p-1 rounded-lg text-[#2f5c40] hover:bg-[#f0f2da] transition-colors"
-                            title="Edit transaction & assign category"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={() => openEditModal(tx, true)}
-                            className="p-1 rounded-lg text-amber-700 hover:bg-amber-50 transition-colors"
-                            title="Create auto-category rule from this transaction"
-                          >
-                            <Zap className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={() => handleDelete(tx.id)}
-                            className="p-1 rounded-lg text-rose-600 hover:bg-rose-50 transition-colors"
-                            title="Delete transaction"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    )}
-                    <td className="py-3 px-4 text-[#78897d] whitespace-nowrap">{tx.accountName}</td>
+                    <td className="py-2.5 px-2.5 text-[#78897d] whitespace-nowrap max-w-[110px] truncate" title={tx.accountName}>
+                      {tx.accountName}
+                    </td>
                   </tr>
                   );
                 })
