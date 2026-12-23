@@ -29,6 +29,7 @@ import {
   sortStatements,
 } from "@/lib/balanceReconciler";
 import { withBasePath } from "@/lib/basePath";
+import { GoogleDriveBrowser } from "@/components/GoogleDriveBrowser";
 
 interface StatementUploadProps {
   isAccountant?: boolean;
@@ -162,6 +163,43 @@ export function StatementUploadView({
     recon: StatementReconciliation;
   } | null>(null);
 
+  // Google Drive import state
+  const [uploadSourceTab, setUploadSourceTab] = useState<"local" | "drive">("local");
+  const [selectedDriveMeta, setSelectedDriveMeta] = useState<{
+    driveFileId: string;
+    driveFileUrl: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const driveState = params.get("drive");
+    if (driveState === "connected") {
+      setShowUploadBox(true);
+      setUploadSourceTab("drive");
+      setFeedbackBanner({
+        text: "Google Drive connected! Select a statement file below to import.",
+        type: "success",
+      });
+      window.history.replaceState({}, "", window.location.pathname);
+    } else if (driveState === "cancelled") {
+      setShowUploadBox(true);
+      setUploadSourceTab("drive");
+      setFeedbackBanner({
+        text: "Google Drive connection was cancelled.",
+        type: "info",
+      });
+      window.history.replaceState({}, "", window.location.pathname);
+    } else if (driveState === "error") {
+      setShowUploadBox(true);
+      setUploadSourceTab("drive");
+      setFeedbackBanner({
+        text: "Google Drive connection failed. Please try connecting again.",
+        type: "error",
+      });
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  }, []);
+
   const fetchTrackerData = async () => {
     try {
       setLoading(true);
@@ -225,10 +263,12 @@ export function StatementUploadView({
     }
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const parseStatementFile = async (
+    file: File,
+    driveMeta?: { driveFileId: string; driveFileUrl: string }
+  ) => {
     setSelectedFile(file);
+    setSelectedDriveMeta(driveMeta || null);
     setFeedbackBanner(null);
 
     try {
@@ -260,8 +300,14 @@ export function StatementUploadView({
       setFeedbackBanner({ text: `Upload error: ${err.message}`, type: "error" });
     } finally {
       setParsing(false);
-      e.target.value = "";
     }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await parseStatementFile(file);
+    e.target.value = "";
   };
 
   const handleToggleSelect = (index: number) => {
@@ -364,6 +410,12 @@ export function StatementUploadView({
       if (openingCents !== null) formData.append("openingBalanceCents", String(openingCents));
       if (closingCents !== null) formData.append("closingBalanceCents", String(closingCents));
 
+      if (selectedDriveMeta) {
+        formData.append("source", "Google Drive");
+        formData.append("driveFileId", selectedDriveMeta.driveFileId);
+        formData.append("driveUrl", selectedDriveMeta.driveFileUrl);
+      }
+
       const res = await fetch(withBasePath("/api/statements"), {
         method: "POST",
         body: formData,
@@ -380,6 +432,7 @@ export function StatementUploadView({
         });
         setParsedData(null);
         setSelectedFile(null);
+        setSelectedDriveMeta(null);
         setShowUploadBox(false);
         await fetchTrackerData();
       } else {
@@ -536,13 +589,28 @@ export function StatementUploadView({
           </a>
 
           {!isAccountant && (
-            <button
-              onClick={() => setShowUploadBox((prev) => !prev)}
-              className="py-2 px-3.5 bg-[#2f5c40] text-white rounded-xl text-xs font-bold hover:bg-[#1f3e2b] transition-colors flex items-center gap-1.5 shadow-2xs"
-            >
-              <UploadCloud className="w-4 h-4" />
-              <span>{showUploadBox || parsedData ? "Hide Upload" : "Upload Statement"}</span>
-            </button>
+            <>
+              <button
+                onClick={() => {
+                  setShowUploadBox(true);
+                  setUploadSourceTab("drive");
+                }}
+                className="py-2 px-3 bg-white border border-[#9cb19e] text-[#2f5c40] rounded-xl text-xs font-bold hover:bg-[#f0f2da] transition-colors flex items-center gap-1.5 shadow-2xs"
+              >
+                <HardDrive className="w-3.5 h-3.5" />
+                <span>Google Drive</span>
+              </button>
+              <button
+                onClick={() => {
+                  setShowUploadBox((prev) => !prev);
+                  setUploadSourceTab("local");
+                }}
+                className="py-2 px-3.5 bg-[#2f5c40] text-white rounded-xl text-xs font-bold hover:bg-[#1f3e2b] transition-colors flex items-center gap-1.5 shadow-2xs"
+              >
+                <UploadCloud className="w-4 h-4" />
+                <span>{showUploadBox || parsedData ? "Hide Upload" : "Upload Statement"}</span>
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -638,30 +706,66 @@ export function StatementUploadView({
         </div>
       </div>
 
-      {/* Upload Dropzone (always visible if no statements yet, or toggled via button) */}
+      {/* Upload Dropzone & Google Drive Importer */}
       {!isAccountant && !parsedData && (showUploadBox || statements.length === 0) && (
-        <div className="bg-white p-7 rounded-2xl border-2 border-dashed border-[#bfcbbd] hover:border-[#4a7c59] transition-colors text-center space-y-3 shadow-2xs">
-          <div className="w-11 h-11 rounded-full bg-[#f0f2da] text-[#2f5c40] mx-auto flex items-center justify-center">
-            <UploadCloud className="w-5 h-5" />
+        <div className="bg-white p-5 rounded-2xl border border-[#bfcbbd]/80 shadow-2xs space-y-4">
+          <div className="flex items-center gap-1.5 bg-[#f6f8df] p-1 rounded-xl border border-[#bfcbbd]/60 w-fit text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => setUploadSourceTab("local")}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors ${
+                uploadSourceTab === "local"
+                  ? "bg-[#2f5c40] text-white shadow-2xs"
+                  : "text-[#495a4f] hover:text-[#11140e]"
+              }`}
+            >
+              <UploadCloud className="w-3.5 h-3.5" />
+              <span>Local File</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setUploadSourceTab("drive")}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors ${
+                uploadSourceTab === "drive"
+                  ? "bg-[#2f5c40] text-white shadow-2xs"
+                  : "text-[#495a4f] hover:text-[#11140e]"
+              }`}
+            >
+              <HardDrive className="w-3.5 h-3.5" />
+              <span>Google Drive</span>
+            </button>
           </div>
-          <div>
-            <h3 className="font-bold text-sm text-[#1a1d17]">{t.upload.dragDrop}</h3>
-            <p className="text-xs text-[#78897d] mt-1">
-              Supports PDF, XLSX, XLS, CSV, OFX &amp; Caixa Extratos. Re-uploading previously imported statements automatically links existing transactions without creating duplicates.
-            </p>
-          </div>
-          <div>
-            <label className="inline-flex items-center px-4 py-2 bg-[#4a7c59] text-white rounded-xl text-xs font-bold hover:bg-[#2f5c40] transition-colors cursor-pointer shadow-2xs">
-              <span>{parsing ? "Parsing & Fingerprinting File..." : "Select Statement File"}</span>
-              <input
-                type="file"
-                onChange={handleFileUpload}
-                accept=".csv,.xlsx,.xls,.txt,.pdf,.ofx"
-                className="hidden"
-                disabled={parsing || isAccountant}
-              />
-            </label>
-          </div>
+
+          {uploadSourceTab === "local" ? (
+            <div className="p-6 rounded-xl border-2 border-dashed border-[#bfcbbd] hover:border-[#4a7c59] transition-colors text-center space-y-3">
+              <div className="w-11 h-11 rounded-full bg-[#f0f2da] text-[#2f5c40] mx-auto flex items-center justify-center">
+                <UploadCloud className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-bold text-sm text-[#1a1d17]">{t.upload.dragDrop}</h3>
+                <p className="text-xs text-[#78897d] mt-1">
+                  Supports PDF, XLSX, XLS, CSV, OFX &amp; Caixa Extratos. Re-uploading previously imported statements automatically links existing transactions without creating duplicates.
+                </p>
+              </div>
+              <div>
+                <label className="inline-flex items-center px-4 py-2 bg-[#4a7c59] text-white rounded-xl text-xs font-bold hover:bg-[#2f5c40] transition-colors cursor-pointer shadow-2xs">
+                  <span>{parsing ? "Parsing & Fingerprinting File..." : "Select Statement File"}</span>
+                  <input
+                    type="file"
+                    onChange={handleFileUpload}
+                    accept=".csv,.xlsx,.xls,.txt,.pdf,.ofx"
+                    className="hidden"
+                    disabled={parsing || isAccountant}
+                  />
+                </label>
+              </div>
+            </div>
+          ) : (
+            <GoogleDriveBrowser
+              disabled={parsing || isAccountant}
+              onFileImported={(file, meta) => parseStatementFile(file, meta)}
+            />
+          )}
         </div>
       )}
 

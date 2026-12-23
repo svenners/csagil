@@ -477,6 +477,11 @@ export async function POST(req: NextRequest) {
       const stmtId = `stmt-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
       const isPureSync = itemsToImport.length === 0 && linkedTransactionIds.length > 0;
 
+      const rawSource = (formData.get("source") as string) || "Manual";
+      const source = rawSource === "Google Drive" ? "Google Drive" : "Manual";
+      const driveFileId = (formData.get("driveFileId") as string) || null;
+      const driveUrl = (formData.get("driveUrl") as string) || null;
+
       await db.insert(statements).values({
         id: stmtId,
         organizationId: auth.organizationId,
@@ -487,7 +492,9 @@ export async function POST(req: NextRequest) {
         bankName,
         dateFrom: dateFrom || null,
         dateTo: dateTo || null,
-        source: "Manual",
+        source,
+        driveFileId,
+        driveUrl,
         status: isPureSync ? "Synced" : "Uploaded",
         parsedCount: parsedCount || itemsToImport.length + linkedTransactionIds.length,
         importedCount: itemsToImport.length + linkedTransactionIds.length,

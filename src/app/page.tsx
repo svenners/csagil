@@ -26,6 +26,17 @@ export default function Home() {
   const [availableWorkspaces, setAvailableWorkspaces] = useState<Array<{ id: string; name: string; role: string }>>([]);
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get("tab") as NavTab | null;
+    if (
+      tabParam &&
+      ["dashboard", "transactions", "invoicing", "categories", "rules", "upload", "reports", "settings"].includes(
+        tabParam
+      )
+    ) {
+      setActiveTab(tabParam);
+    }
+
     async function checkAuth() {
       try {
         const res = await fetch(withBasePath("/api/auth/me"));
