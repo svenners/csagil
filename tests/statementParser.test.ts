@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { parseStatementText } from "../src/lib/statementParser";
+import { parseStatementText, parseCaixaInvestmentText } from "../src/lib/statementParser";
+import { normalizeAccountGroup } from "../src/lib/balanceReconciler";
 
 describe("statementParser Engine", () => {
   it("parses Brazilian Caixa Econômica extrato format with D/C and Saldo columns", () => {
@@ -48,5 +49,43 @@ Data Mov. Nr. Doc. Histórico Valor Saldo
     expect(result.transactions[0].merchant).toBe("AWS Cloud Services");
     expect(result.transactions[0].amountCents).toBe(-84050);
     expect(result.transactions[1].amountCents).toBe(450000);
+  });
+
+  it("parses CAIXA FIC GIRO MPE Extrato Fundo de Investimento with 0-centavo balance reconciliation", () => {
+    const sampleInvest = `CAIXA
+Extrato Fundo de Investimento
+Para simples verificação
+Fundo: CAIXA FIC GIRO MPE RF REF DI LP
+Cota em: 31/12/2025  Cota em: 30/01/2026
+Cliente: CHARLTON SHAW  Conta Corrente: 1292.000578878585-1  Mês/Ano: 01/2026
+
+Resumo da Movimentação
+Histórico Valor em R$ Qtde de Cotas
+Saldo Anterior 46.053,28C 17.158,250942
+Aplicações 0,00 0,000000
+Resgates 871,94D 322,525083
+Rendimento Bruto no Mês 484,87C
+IRRF 2,83D
+IOF 0,00
+Taxa de Saída 0,00
+Saldo Bruto* 45.663,38C 16.835,725859
+
+Movimentação Detalhada
+Data Histórico Valor R$ Qtde de Cotas
+30 / 01 RESGATE 871,94D 322,525083
+IRRF 2,83D
+IOF 0,00
+`;
+
+    const result = parseCaixaInvestmentText(sampleInvest, "202601_-_Jan_2026_Investimento.pdf");
+    expect(result).not.toBeNull();
+    expect(result!.account).toBe("Caixa FIC GIRO MPE");
+    expect(normalizeAccountGroup(result!.account)).toBe("Caixa FIC GIRO MPE");
+    expect(result!.openingBalanceCents).toBe(4605328);
+    expect(result!.closingBalanceCents).toBe(4566338);
+    expect(result!.transactions).toHaveLength(3);
+
+    const txSum = result!.transactions.reduce((acc, t) => acc + t.amountCents, 0);
+    expect(result!.openingBalanceCents! + txSum).toBe(result!.closingBalanceCents);
   });
 });

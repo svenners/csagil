@@ -336,6 +336,226 @@ export function parseStatementText(
   return { bankName, account, transactions: results, openingBalanceCents, closingBalanceCents };
 }
 
+function parseBrlSignedCents(raw: string): number | null {
+  const m = raw.trim().match(/^([+-]?)([\d.,]+)\s*([CD])?$/i);
+  if (!m) return null;
+  const signPrefix = m[1];
+  const numStr = m[2];
+  const dc = (m[3] || "").toUpperCase();
+  let normalized = numStr;
+  if (numStr.includes(",") && numStr.includes(".")) {
+    normalized = numStr.replace(/\./g, "").replace(",", ".");
+  } else if (numStr.includes(",")) {
+    normalized = numStr.replace(",", ".");
+  }
+  const val = parseFloat(normalized);
+  if (isNaN(val)) return null;
+  let cents = Math.round(Math.abs(val) * 100);
+  if (dc === "D" || signPrefix === "-") cents = -cents;
+  return cents;
+}
+
+/**
+ * Parses Brazilian CAIXA Investment Fund statements (Extrato Fundo de Investimento, e.g. CAIXA FIC GIRO MPE)
+ * including Rendimento Bruto no Mês, Resgates, Aplicações, IRRF, IOF, and Taxa de Saída
+ * so openingBalance + sum(transactions) === closingBalance (0 discrepancy).
+ */
+export function parseCaixaInvestmentText(
+  text: string,
+  fileName: string
+): ParsedStatementResult | null {
+  const upper = text.toUpperCase();
+  const isInvestment =
+    upper.includes("EXTRATO FUNDO DE INVESTIMENTO") ||
+    upper.includes("FIC GIRO MPE") ||
+    (upper.includes("RESUMO DA MOVIMENTA") && upper.includes("RENDIMENTO BRUTO"));
+
+  if (!isInvestment) return null;
+
+  const account = "Caixa FIC GIRO MPE";
+  const bankName = "Caixa Econômica Federal";
+
+  // Extract Mês/Ano (e.g. 01/2026) and closing Cota date (e.g. 30/01/2026)
+  let year = new Date().getFullYear();
+  let month = new Date().getMonth() + 1;
+
+  const mesAnoMatch =
+    text.match(/M[êe]s\/Ano[^\d]*(\d{2})\/(\d{4})/i) ||
+    text.match(/\b(0[1-9]|1[0-2])\/(20\d{2})\b/);
+  if (mesAnoMatch) {
+    month = parseInt(mesAnoMatch[1], 10);
+    year = parseInt(mesAnoMatch[2], 10);
+  } else {
+    const fnMatch = fileName.match(/(20\d{2})(0[1-9]|1[0-2])/);
+    if (fnMatch) {
+      year = parseInt(fnMatch[1], 10);
+      month = parseInt(fnMatch[2], 10);
+    }
+  }
+
+  const lastDay = new Date(year, month, 0).getDate();
+  let closingDateIso = `${year}-${String(month).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+  const cotaDates = Array.from(text.matchAll(/(\d{2})\/(\d{2})\/(20\d{2})/g));
+  for (const m of cotaDates) {
+    const d = parseInt(m[1], 10);
+    const mo = parseInt(m[2], 10);
+    const yr = parseInt(m[3], 10);
+    if (yr === year && mo === month) {
+      closingDateIso = `${yr}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    }
+  }
+
+  const extractSummaryCents = (labelRegex: RegExp): number | null => {
+    const m = text.match(labelRegex);
+    if (!m?.[1]) return null;
+    return parseBrlSignedCents(m[1]);
+  };
+
+  const openingBalanceCents = extractSummaryCents(/Saldo Anterior[^\d+-]*([+-]?[\d.,]+\s*[CD]?)/i);
+  const closingBalanceCents = extractSummaryCents(/Saldo Bruto\*?[^\d+-]*([+-]?[\d.,]+\s*[CD]?)/i);
+  const rendimentoCents = extractSummaryCents(/Rendimento Bruto no M[êe]s[^\d+-]*([+-]?[\d.,]+\s*[CD]?)/i);
+  const summaryAplicacoesCents = extractSummaryCents(/Aplica[çc][õo]es[^\d+-]*([+-]?[\d.,]+\s*[CD]?)/i);
+  const summaryResgatesCents = extractSummaryCents(/Resgates[^\d+-]*([+-]?[\d.,]+\s*[CD]?)/i);
+  const summaryIrrfCents = extractSummaryCents(/IRRF[^\d+-]*([+-]?[\d.,]+\s*[CD]?)/i);
+  const summaryIofCents = extractSummaryCents(/IOF[^\d+-]*([+-]?[\d.,]+\s*[CD]?)/i);
+  const summaryTaxaCents = extractSummaryCents(/Taxa de Sa[íi]da[^\d+-]*([+-]?[\d.,]+\s*[CD]?)/i);
+
+  const txs: ParsedTransactionRow[] = [];
+
+  const detailSplit = text.split(/Movimenta[çc][ãa]o Detalhada/i);
+  let foundDetailedMovements = false;
+
+  if (detailSplit.length > 1) {
+    const detailText = detailSplit[1].split(/Dados de Tributa[çc][ãa]o|Informa[çc][õo]es ao Cotista/i)[0] || "";
+    const detailLines = detailText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    let currentDateIso = closingDateIso;
+
+    for (const line of detailLines) {
+      if (/^Data\b/i.test(line) || /^Hist[óo]rico\b/i.test(line)) continue;
+
+      const datePrefix = line.match(/^(\d{2})\s*\/\s*(\d{2})(?:\/(\d{4}))?\s+(.+)$/);
+      let rest = line;
+      if (datePrefix) {
+        const dd = datePrefix[1];
+        const mm = datePrefix[2];
+        const yyyy = datePrefix[3] || String(year);
+        currentDateIso = `${yyyy}-${mm}-${dd}`;
+        rest = datePrefix[4].trim();
+      }
+
+      const rowMatch = rest.match(
+        /^(RESGATE|APLICA[ÇC][ÃA]O|IRRF|IOF|TAXA DE SA[ÍI]DA|RENDIMENTO[^\d]*)\s+([+-]?[\d.,]+\s*[CD]?)/i
+      );
+      if (!rowMatch) continue;
+
+      const rawLabel = rowMatch[1].trim().toUpperCase();
+      let cents = parseBrlSignedCents(rowMatch[2]);
+      if (cents === null || cents === 0) continue;
+
+      if (
+        (rawLabel.startsWith("RESGATE") ||
+          rawLabel === "IRRF" ||
+          rawLabel === "IOF" ||
+          rawLabel.startsWith("TAXA")) &&
+        cents > 0
+      ) {
+        cents = -cents;
+      }
+
+      foundDetailedMovements = true;
+      txs.push({
+        date: currentDateIso,
+        merchant: `${rawLabel} — ${account}`,
+        description: `${rawLabel} (${account})`,
+        amountCents: cents,
+        type: cents >= 0 ? "credit" : "debit",
+        account,
+      });
+    }
+  }
+
+  if (!foundDetailedMovements) {
+    if (summaryAplicacoesCents && summaryAplicacoesCents !== 0) {
+      const c = Math.abs(summaryAplicacoesCents);
+      txs.push({
+        date: closingDateIso,
+        merchant: `APLICAÇÃO — ${account}`,
+        description: `Aplicações no mês (${account})`,
+        amountCents: c,
+        type: "credit",
+        account,
+      });
+    }
+    if (summaryResgatesCents && summaryResgatesCents !== 0) {
+      const c = -Math.abs(summaryResgatesCents);
+      txs.push({
+        date: closingDateIso,
+        merchant: `RESGATE — ${account}`,
+        description: `Resgates no mês (${account})`,
+        amountCents: c,
+        type: "debit",
+        account,
+      });
+    }
+    if (summaryIrrfCents && summaryIrrfCents !== 0) {
+      const c = -Math.abs(summaryIrrfCents);
+      txs.push({
+        date: closingDateIso,
+        merchant: `IRRF — ${account}`,
+        description: `IRRF Retido (${account})`,
+        amountCents: c,
+        type: "debit",
+        account,
+      });
+    }
+    if (summaryIofCents && summaryIofCents !== 0) {
+      const c = -Math.abs(summaryIofCents);
+      txs.push({
+        date: closingDateIso,
+        merchant: `IOF — ${account}`,
+        description: `IOF Retido (${account})`,
+        amountCents: c,
+        type: "debit",
+        account,
+      });
+    }
+    if (summaryTaxaCents && summaryTaxaCents !== 0) {
+      const c = -Math.abs(summaryTaxaCents);
+      txs.push({
+        date: closingDateIso,
+        merchant: `TAXA DE SAÍDA — ${account}`,
+        description: `Taxa de Saída (${account})`,
+        amountCents: c,
+        type: "debit",
+        account,
+      });
+    }
+  }
+
+  if (rendimentoCents && rendimentoCents !== 0) {
+    txs.push({
+      date: closingDateIso,
+      merchant: `Rendimento Bruto — ${account}`,
+      description: `Rendimento Bruto no Mês (${String(month).padStart(2, "0")}/${year})`,
+      amountCents: rendimentoCents,
+      type: rendimentoCents >= 0 ? "credit" : "debit",
+      account,
+    });
+  }
+
+  return {
+    bankName,
+    account,
+    transactions: txs,
+    openingBalanceCents,
+    closingBalanceCents,
+  };
+}
+
 async function tryParsePdfWithGemini(
   buffer: Buffer | Uint8Array,
   fileName: string
@@ -348,13 +568,13 @@ async function tryParsePdfWithGemini(
     const ai = new GoogleGenAI({ apiKey });
     const base64Pdf = Buffer.from(buffer).toString("base64");
 
-    const prompt = `Extract all bank transactions and statement balances from this bank statement PDF.
+    const prompt = `Extract all transactions and statement balances from this Brazilian bank or investment fund statement PDF.
 Return ONLY valid JSON with this exact shape:
 {
   "bankName": "string",
   "account": "string",
-  "openingBalance": number or null (in major currency units, e.g. 1811.22, negative if debit),
-  "closingBalance": number or null (in major currency units, e.g. 2450.50, negative if debit),
+  "openingBalance": number or null (in major currency units, e.g. 46053.28, negative if debit),
+  "closingBalance": number or null (in major currency units, e.g. 45663.38, negative if debit),
   "transactions": [
     {
       "date": "YYYY-MM-DD",
@@ -363,7 +583,16 @@ Return ONLY valid JSON with this exact shape:
     }
   ]
 }
-Do not include SALDO ANTERIOR, SALDO DIA, or SALDO ATUAL lines in transactions.`;
+
+Important rules:
+1. Do NOT include SALDO ANTERIOR, SALDO DIA, SALDO ATUAL, or SALDO BRUTO lines as transactions.
+2. If this is a Brazilian Investment Fund statement ("Extrato Fundo de Investimento", e.g. "CAIXA FIC GIRO MPE"):
+   - Set "account" to "Caixa FIC GIRO MPE" (if it is CAIXA FIC GIRO MPE) or the fund's short name.
+   - Set "openingBalance" to "Saldo Anterior" and "closingBalance" to "Saldo Bruto*".
+   - Include ALL non-zero movements from "Movimentação Detalhada" (APLICAÇÃO positive, RESGATE negative, IRRF negative, IOF negative, Taxa de Saída negative), inferring the year from "Mês/Ano".
+   - ALSO include "Rendimento Bruto no Mês" (from "Resumo da Movimentação", positive if C / negative if D) dated to the closing "Cota em" date (or last day of Mês/Ano) with description "Rendimento Bruto no Mês".
+   - Do NOT duplicate RESGATE/IRRF/IOF from "Resumo da Movimentação" if already extracted from "Movimentação Detalhada".
+   - Verify that openingBalance + sum(transactions.amount) equals closingBalance.`;
 
     const response = await ai.models.generateContent({
       model: "gemini-2.5-flash",
@@ -390,7 +619,16 @@ Do not include SALDO ANTERIOR, SALDO DIA, or SALDO ATUAL lines in transactions.`
     const parsed = JSON.parse(rawText);
     if (!parsed || !Array.isArray(parsed.transactions)) return null;
 
-    const account = parsed.account || fileName.replace(/\.[^/.]+$/, "");
+    const lowerFile = fileName.toLowerCase();
+    const isInvestmentName =
+      lowerFile.includes("investimento") ||
+      lowerFile.includes("giro") ||
+      String(parsed.account || "").toUpperCase().includes("GIRO MPE") ||
+      String(parsed.account || "").toUpperCase().includes("INVESTIMENTO");
+
+    const account = isInvestmentName
+      ? "Caixa FIC GIRO MPE"
+      : parsed.account || fileName.replace(/\.[^/.]+$/, "");
     const txs: ParsedTransactionRow[] = parsed.transactions
       .filter((t: any) => t && t.date && typeof t.amount === "number" && t.amount !== 0)
       .map((t: any) => {
@@ -450,6 +688,9 @@ export async function parseStatementFileBuffer(
     }
 
     if (fullText.trim().length > 20) {
+      const invResult = parseCaixaInvestmentText(fullText, fileName);
+      if (invResult) return invResult;
+
       const localResult = parseStatementText(fullText, fileName);
       if (localResult.transactions.length > 0) {
         return localResult;
@@ -458,13 +699,24 @@ export async function parseStatementFileBuffer(
 
     // Fallback for scanned/image PDFs: use Gemini Flash if GEMINI_API_KEY is configured
     const aiResult = await tryParsePdfWithGemini(buffer, fileName);
-    if (aiResult && aiResult.transactions.length > 0) {
+    if (
+      aiResult &&
+      (aiResult.transactions.length > 0 ||
+        aiResult.openingBalanceCents !== null ||
+        aiResult.closingBalanceCents !== null)
+    ) {
       return aiResult;
     }
 
+    const isInvestmentFilename =
+      lowerName.includes("investimento") || lowerName.includes("giro");
+    const defaultAccount = isInvestmentFilename
+      ? "Caixa FIC GIRO MPE"
+      : fileName.replace(/\.[^/.]+$/, "");
+
     return {
-      bankName: "Bank Account",
-      account: fileName.replace(/\.[^/.]+$/, ""),
+      bankName: isInvestmentFilename ? "Caixa Econômica Federal" : "Bank Account",
+      account: defaultAccount,
       transactions: [],
       openingBalanceCents: null,
       closingBalanceCents: null,
@@ -474,5 +726,7 @@ export async function parseStatementFileBuffer(
 
   // 3. Plain text / CSV / OFX fallback
   const text = Buffer.from(buffer).toString("utf-8");
+  const invTextResult = parseCaixaInvestmentText(text, fileName);
+  if (invTextResult) return invTextResult;
   return parseStatementText(text, fileName);
 }

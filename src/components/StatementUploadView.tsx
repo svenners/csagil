@@ -329,8 +329,13 @@ export function StatementUploadView({
         setPreviewClosingInput(centsToInputValue(json.closingBalanceCents));
         setLinkDuplicates(json.duplicateCount > 0);
         const guessedId = guessTargetStatementId(json.fileName || file.name, statements);
+        const guessedStmt = statements.find((s) => s.id === guessedId);
+        const sameAccountMatch =
+          guessedStmt &&
+          (!json.account ||
+            (guessedStmt.accountName || "").toLowerCase() === String(json.account).toLowerCase());
         setTargetStatementId(guessedId);
-        setAttachToExisting(json.totalParsed === 0 && Boolean(guessedId));
+        setAttachToExisting(json.totalParsed === 0 && Boolean(sameAccountMatch));
       } else {
         const err = await res.json();
         setFeedbackBanner({ text: `Parse error: ${err.error}`, type: "error" });
@@ -415,9 +420,14 @@ export function StatementUploadView({
           .map((i: any) => i.matchedTransactionId)
       : [];
 
-    if (selectedNewItems.length === 0 && linkedTxIds.length === 0) {
+    if (
+      selectedNewItems.length === 0 &&
+      linkedTxIds.length === 0 &&
+      !selectedFile &&
+      !selectedDriveMeta
+    ) {
       setFeedbackBanner({
-        text: "Select at least one new entry to import, link matched transactions, or attach this file to an existing tracked statement.",
+        text: "Select at least one new entry to import, link matched transactions, or archive a statement file.",
         type: "error",
       });
       return;
@@ -466,7 +476,10 @@ export function StatementUploadView({
         if (json.importedCount > 0) parts.push(`${json.importedCount} new transactions imported`);
         if (json.linkedCount > 0) parts.push(`${json.linkedCount} existing transactions synced & linked`);
         setFeedbackBanner({
-          text: `Statement "${parsedData.fileName}" tracked: ${parts.join(" and ")}.`,
+          text:
+            parts.length > 0
+              ? `Statement "${parsedData.fileName}" tracked: ${parts.join(" and ")}.`
+              : `Statement "${parsedData.fileName}" saved & archived for viewing.`,
           type: "success",
         });
         setParsedData(null);
@@ -847,7 +860,10 @@ export function StatementUploadView({
                   isAccountant ||
                   (attachToExisting
                     ? !targetStatementId
-                    : selectedNewCount === 0 && (!linkDuplicates || matchedLinkableCount === 0))
+                    : selectedNewCount === 0 &&
+                      (!linkDuplicates || matchedLinkableCount === 0) &&
+                      !selectedFile &&
+                      !selectedDriveMeta)
                 }
                 className="px-4 py-1.5 bg-[#2f5c40] text-white rounded-xl text-xs font-bold hover:bg-[#1f3e2b] shadow-2xs disabled:opacity-50"
               >
@@ -857,6 +873,8 @@ export function StatementUploadView({
                   ? "Sync & Archive File to Selected Statement"
                   : selectedNewCount === 0 && linkDuplicates && matchedLinkableCount > 0
                   ? `Sync Statement & Link ${matchedLinkableCount} Existing Tx`
+                  : selectedNewCount === 0
+                  ? "Save & Archive Statement"
                   : linkDuplicates && matchedLinkableCount > 0
                   ? `Import ${selectedNewCount} New + Link ${matchedLinkableCount} Existing`
                   : `Import ${selectedNewCount} Transactions`}

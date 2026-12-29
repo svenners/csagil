@@ -138,9 +138,17 @@ export function reconcileStatement(
 export function normalizeAccountGroup(rawAccount: string | null | undefined): string {
   const raw = (rawAccount || "").trim();
   if (!raw) return "Conta Corrente";
+  const upper = raw.toUpperCase();
+  if (
+    upper.includes("GIRO MPE") ||
+    upper.includes("FIC GIRO") ||
+    upper.includes("INVESTIMENTO") ||
+    upper.includes("FUNDO DE INVESTIMENTO")
+  ) {
+    return "Caixa FIC GIRO MPE";
+  }
   if (raw.includes("00001981-6")) return "Caixa Econômica Federal (00001981-6)";
   if (raw.includes("000578878585-1")) return "Caixa Econômica Federal (000578878585-1)";
-  const upper = raw.toUpperCase();
   if (
     upper === "CAIXA" ||
     upper === "CAIXA BANK" ||
