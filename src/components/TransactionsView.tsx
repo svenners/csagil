@@ -32,6 +32,7 @@ import {
   type ManualPickerTransaction,
 } from "@/components/ReceiptResolutionModal";
 import { withBasePath } from "@/lib/basePath";
+import { FilePreviewModal, type PreviewFileTarget } from "@/components/FilePreviewModal";
 
 interface TransactionsViewProps {
   isAccountant?: boolean;
@@ -110,6 +111,41 @@ export function TransactionsView({
   const [receiptModalMode, setReceiptModalMode] = useState<"queue" | "picker">("queue");
   const [focusReviewTxId, setFocusReviewTxId] = useState<string | null>(null);
   const [pickerTx, setPickerTx] = useState<ManualPickerTransaction | null>(null);
+  const [previewFile, setPreviewFile] = useState<PreviewFileTarget | null>(null);
+
+  const openDriveReceiptPreview = (tx: {
+    googleDriveFileId?: string | null;
+    googleDriveUrl?: string | null;
+    googleDriveFileName?: string | null;
+    txDate?: string;
+    merchant?: string;
+  }) => {
+    const query = tx.googleDriveFileId
+      ? `fileId=${encodeURIComponent(tx.googleDriveFileId)}`
+      : `url=${encodeURIComponent(tx.googleDriveUrl || "")}`;
+    setPreviewFile({
+      title: tx.googleDriveFileName || "Receipt",
+      subtitle: [tx.txDate, tx.merchant].filter(Boolean).join(" • "),
+      sourceLabel: "Google Drive",
+      previewUrl: withBasePath(`/api/drive/view?${query}`),
+      downloadUrl: withBasePath(`/api/drive/view?${query}&download=1`),
+    });
+  };
+
+  const openStatementPreview = (tx: {
+    statementId: string;
+    statementFileName: string;
+    txDate?: string;
+    merchant?: string;
+  }) => {
+    setPreviewFile({
+      title: tx.statementFileName,
+      subtitle: [tx.txDate, tx.merchant].filter(Boolean).join(" • "),
+      sourceLabel: "Archived Statement",
+      previewUrl: withBasePath(`/api/statements?viewId=${encodeURIComponent(tx.statementId)}`),
+      downloadUrl: withBasePath(`/api/statements?downloadId=${encodeURIComponent(tx.statementId)}`),
+    });
+  };
 
   // Edit Transaction & Create Rule Modal state
   const [editingTx, setEditingTx] = useState<any | null>(null);
@@ -967,15 +1003,14 @@ export function TransactionsView({
                         )}
                         {tx.statementId && tx.statementFileName ? (
                           tx.statementHasArchive ? (
-                            <a
-                              href={withBasePath(`/api/statements?viewId=${encodeURIComponent(tx.statementId)}`)}
-                              target="_blank"
-                              rel="noreferrer"
-                              title={`Open statement: ${tx.statementFileName}`}
+                            <button
+                              type="button"
+                              onClick={() => openStatementPreview(tx)}
+                              title={`Preview statement: ${tx.statementFileName}`}
                               className="p-1 rounded-lg text-sky-700 hover:bg-sky-50 transition-colors"
                             >
                               <FileText className="w-3.5 h-3.5" />
-                            </a>
+                            </button>
                           ) : (
                             <button
                               type="button"
@@ -1037,17 +1072,15 @@ export function TransactionsView({
                       <div className="flex flex-col items-start gap-1">
                         {tx.googleDriveUrl && tx.googleDriveFileName ? (
                           <div className="inline-flex items-center gap-1 max-w-[135px]">
-                            <a
-                              href={tx.googleDriveUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              title={`Open Google Drive receipt: ${tx.googleDriveFileName}`}
+                            <button
+                              type="button"
+                              onClick={() => openDriveReceiptPreview(tx)}
+                              title={`Preview receipt: ${tx.googleDriveFileName}`}
                               className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 rounded-lg text-[10px] font-bold transition-colors truncate"
                             >
                               <Receipt className="w-3 h-3 shrink-0" />
                               <span className="truncate">{tx.googleDriveFileName}</span>
-                              <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-75" />
-                            </a>
+                            </button>
                           </div>
                         ) : null}
 
@@ -1464,16 +1497,14 @@ export function TransactionsView({
                     Linked Receipt (Google Drive)
                   </div>
                   {editingTx.googleDriveUrl && editingTx.googleDriveFileName ? (
-                    <a
-                      href={editingTx.googleDriveUrl}
-                      target="_blank"
-                      rel="noreferrer"
+                    <button
+                      type="button"
+                      onClick={() => openDriveReceiptPreview(editingTx)}
                       className="text-xs font-bold text-[#2f5c40] hover:underline inline-flex items-center gap-1 max-w-full truncate"
                     >
                       <Receipt className="w-3.5 h-3.5 shrink-0" />
                       <span className="truncate">{editingTx.googleDriveFileName}</span>
-                      <ExternalLink className="w-3 h-3 shrink-0" />
-                    </a>
+                    </button>
                   ) : (
                     <span className="text-xs text-[#78897d]">No receipt linked yet</span>
                   )}
@@ -1809,6 +1840,9 @@ export function TransactionsView({
           </div>
         </div>
       )}
+
+      {/* In-App File Preview Modal (Receipts & Statements — no personal Google login required) */}
+      <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
     </div>
   );
 }
