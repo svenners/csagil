@@ -17,6 +17,8 @@ export interface StatementRecord {
   closingBalanceCents: number | null;
   uploadedAt: string;
   hasArchive?: boolean;
+  driveFileId?: string | null;
+  driveUrl?: string | null;
 }
 
 export interface LedgerTxForRecon {

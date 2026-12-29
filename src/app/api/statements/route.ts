@@ -82,6 +82,8 @@ export async function GET(req: NextRequest) {
           closingBalanceCents: statements.closingBalanceCents,
           uploadedAt: statements.uploadedAt,
           hasArchive: statements.fileContentBase64,
+          driveFileId: statements.driveFileId,
+          driveUrl: statements.driveUrl,
         })
         .from(statements)
         .where(eq(statements.organizationId, auth.organizationId))
@@ -123,6 +125,8 @@ export async function GET(req: NextRequest) {
           : null,
       uploadedAt: s.uploadedAt instanceof Date ? s.uploadedAt.toISOString() : String(s.uploadedAt),
       hasArchive: Boolean(s.hasArchive),
+      driveFileId: s.driveFileId || null,
+      driveUrl: s.driveUrl || null,
     }));
 
     const ledgerTxs: LedgerTxForRecon[] = txRows.map((t) => ({

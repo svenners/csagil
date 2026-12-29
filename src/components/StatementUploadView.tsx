@@ -19,6 +19,7 @@ import {
   Link2,
   FileArchive,
   AlertCircle,
+  Eye,
 } from "lucide-react";
 import { useLanguage } from "@/lib/LanguageContext";
 import {
@@ -30,6 +31,7 @@ import {
 } from "@/lib/balanceReconciler";
 import { withBasePath } from "@/lib/basePath";
 import { GoogleDriveBrowser } from "@/components/GoogleDriveBrowser";
+import { FilePreviewModal, type PreviewFileTarget } from "@/components/FilePreviewModal";
 
 interface StatementUploadProps {
   isAccountant?: boolean;
@@ -169,6 +171,43 @@ export function StatementUploadView({
     driveFileId: string;
     driveFileUrl: string;
   } | null>(null);
+  const [previewFile, setPreviewFile] = useState<PreviewFileTarget | null>(null);
+
+  const canPreviewStatement = (stmt: StatementRecord) =>
+    Boolean(stmt.hasArchive || stmt.driveFileId || stmt.driveUrl);
+
+  const openStatementPreview = (stmt: StatementRecord) => {
+    const subtitle = [
+      stmt.accountName || "Conta Corrente",
+      stmt.dateFrom && stmt.dateTo ? `${stmt.dateFrom} – ${stmt.dateTo}` : "",
+    ]
+      .filter(Boolean)
+      .join(" • ");
+
+    if (stmt.hasArchive) {
+      setPreviewFile({
+        title: stmt.fileName,
+        subtitle,
+        sourceLabel: stmt.source === "Google Drive" ? "Google Drive (Archived)" : "Archived Statement",
+        previewUrl: withBasePath(`/api/statements?viewId=${encodeURIComponent(stmt.id)}`),
+        downloadUrl: withBasePath(`/api/statements?downloadId=${encodeURIComponent(stmt.id)}`),
+      });
+      return;
+    }
+
+    if (stmt.driveFileId || stmt.driveUrl) {
+      const query = stmt.driveFileId
+        ? `fileId=${encodeURIComponent(stmt.driveFileId)}`
+        : `url=${encodeURIComponent(stmt.driveUrl || "")}`;
+      setPreviewFile({
+        title: stmt.fileName,
+        subtitle,
+        sourceLabel: "Google Drive",
+        previewUrl: withBasePath(`/api/drive/view?${query}`),
+        downloadUrl: withBasePath(`/api/drive/view?${query}&download=1`),
+      });
+    }
+  };
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -1292,7 +1331,18 @@ export function StatementUploadView({
                     return (
                       <tr key={stmt.id} className="hover:bg-[#fcfdf7] transition-colors">
                         <td className="py-3 px-4">
-                          <div className="font-bold text-[#1a1d17]">{stmt.fileName}</div>
+                          {canPreviewStatement(stmt) ? (
+                            <button
+                              type="button"
+                              onClick={() => openStatementPreview(stmt)}
+                              className="font-bold text-[#1a1d17] hover:text-[#2f5c40] hover:underline text-left inline-flex items-center gap-1.5"
+                              title={`Preview statement: ${stmt.fileName}`}
+                            >
+                              <span>{stmt.fileName}</span>
+                            </button>
+                          ) : (
+                            <div className="font-bold text-[#1a1d17]">{stmt.fileName}</div>
+                          )}
                           <div className="font-mono text-[10px] text-[#78897d] mt-0.5">
                             {stmt.fileSizeBytes > 0 ? `${formatBytes(stmt.fileSizeBytes)} · ` : ""}
                             Tracked {stmt.uploadedAt.slice(0, 10)}
@@ -1403,6 +1453,18 @@ export function StatementUploadView({
                                 title="Edit opening/closing balances for reconciliation"
                               >
                                 <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+
+                            {canPreviewStatement(stmt) && (
+                              <button
+                                type="button"
+                                onClick={() => openStatementPreview(stmt)}
+                                className="px-2 py-1 bg-sky-50 border border-sky-200 text-sky-800 rounded-lg text-[11px] font-bold hover:bg-sky-100 flex items-center gap-1"
+                                title="Preview statement in file viewer"
+                              >
+                                <Eye className="w-3 h-3" />
+                                <span>View</span>
                               </button>
                             )}
 
@@ -1634,6 +1696,9 @@ export function StatementUploadView({
           </div>
         </div>
       )}
+
+      {/* In-App File Preview Modal */}
+      <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
     </div>
   );
 }
