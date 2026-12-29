@@ -1040,33 +1040,74 @@ export function TransactionsView({
                       {tx.description}
                     </td>
                     <td className="py-2.5 px-2.5 whitespace-nowrap">
-                      {!isAccountant ? (
-                        <select
-                          value={tx.categoryId || ""}
-                          onChange={(e) => handleQuickCategoryChange(tx.id, e.target.value)}
-                          title="Quick-assign category"
-                          className="px-2 py-1 rounded-lg border border-[#9cb19e]/70 bg-white text-[#11140e] text-[11px] font-semibold max-w-[135px] truncate focus:border-[#2f5c40] focus:outline-none"
-                        >
-                          <option value="" className="text-[#11140e] bg-white">
-                            Unassigned
-                          </option>
-                          {categoriesList.map((c) => (
-                            <option key={c.id} value={c.id} className="text-[#11140e] bg-white">
-                              {c.name}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <span
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold"
-                          style={{
-                            backgroundColor: tx.categoryBgColor || "#f3f4f6",
-                            color: tx.categoryTextColor || "#374151",
-                          }}
-                        >
-                          {tx.categoryName || "Unassigned"}
-                        </span>
-                      )}
+                      {(() => {
+                        const matchedCat = categoriesList.find((c) => c.id === tx.categoryId);
+                        const hasCategory = Boolean(tx.categoryId);
+                        const catBg = hasCategory
+                          ? matchedCat?.bgColor || tx.categoryBgColor || "#e8ead1"
+                          : "#f3f4f6";
+                        const catText = hasCategory
+                          ? matchedCat?.textColor || tx.categoryTextColor || "#2f5c40"
+                          : "#4b5563";
+                        const catAccent = hasCategory
+                          ? matchedCat?.color || tx.categoryColor || "#4a7c59"
+                          : "#9ca3af";
+
+                        if (!isAccountant) {
+                          return (
+                            <div
+                              className="inline-flex items-center gap-1.5 pl-2 pr-1 py-0.5 rounded-full border max-w-[145px] transition-colors"
+                              style={{
+                                backgroundColor: catBg,
+                                color: catText,
+                                borderColor: `${catAccent}55`,
+                              }}
+                            >
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: catAccent }}
+                              />
+                              <select
+                                value={tx.categoryId || ""}
+                                onChange={(e) => handleQuickCategoryChange(tx.id, e.target.value)}
+                                title="Quick-assign category"
+                                className="bg-transparent text-[11px] font-bold max-w-[115px] truncate focus:outline-none cursor-pointer pr-1"
+                                style={{ color: catText }}
+                              >
+                                <option value="" style={{ backgroundColor: "#ffffff", color: "#11140e" }}>
+                                  Unassigned
+                                </option>
+                                {categoriesList.map((c) => (
+                                  <option
+                                    key={c.id}
+                                    value={c.id}
+                                    style={{ backgroundColor: "#ffffff", color: "#11140e" }}
+                                  >
+                                    {c.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <span
+                            className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[10px] font-bold"
+                            style={{
+                              backgroundColor: catBg,
+                              color: catText,
+                              borderColor: `${catAccent}44`,
+                            }}
+                          >
+                            <span
+                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                              style={{ backgroundColor: catAccent }}
+                            />
+                            {matchedCat?.name || tx.categoryName || "Unassigned"}
+                          </span>
+                        );
+                      })()}
                     </td>
                     <td className="py-2.5 px-2.5 whitespace-nowrap">
                       <div className="flex flex-col items-start gap-1">
