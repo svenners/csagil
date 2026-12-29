@@ -403,8 +403,18 @@ export async function POST(req: NextRequest) {
       });
 
       const allDates = auditItems.map((i) => i.date).filter(Boolean).sort();
-      const dateFrom = allDates.length > 0 ? allDates[0] : null;
-      const dateTo = allDates.length > 0 ? allDates[allDates.length - 1] : null;
+      let dateFrom = allDates.length > 0 ? allDates[0] : null;
+      let dateTo = allDates.length > 0 ? allDates[allDates.length - 1] : null;
+      if (!dateFrom && !dateTo) {
+        const ymMatch = fileName.match(/(20\d{2})[-_]?(0[1-9]|1[0-2])/);
+        if (ymMatch) {
+          const y = parseInt(ymMatch[1], 10);
+          const m = parseInt(ymMatch[2], 10);
+          const lastDay = new Date(y, m, 0).getDate();
+          dateFrom = `${y}-${String(m).padStart(2, "0")}-01`;
+          dateTo = `${y}-${String(m).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+        }
+      }
 
       return NextResponse.json({
         success: true,
@@ -421,7 +431,7 @@ export async function POST(req: NextRequest) {
             }
           : null,
         bankName: parsed.bankName,
-        account: normalizeAccountGroup(parsed.bankName || parsed.account),
+        account: normalizeAccountGroup(parsed.account || parsed.bankName),
         dateFrom,
         dateTo,
         openingBalanceCents: parsed.openingBalanceCents ?? null,
@@ -463,10 +473,17 @@ export async function POST(req: NextRequest) {
 
       const itemsToImport = JSON.parse(itemsJson || "[]");
       const linkedTransactionIds: string[] = JSON.parse(linkedTxIdsJson || "[]");
+      const hasFileOrDrive = Boolean((file && file.size > 0) || formData.get("driveFileId"));
 
-      if (itemsToImport.length === 0 && linkedTransactionIds.length === 0) {
+      if (
+        itemsToImport.length === 0 &&
+        linkedTransactionIds.length === 0 &&
+        !hasFileOrDrive &&
+        openingBalanceCents === null &&
+        closingBalanceCents === null
+      ) {
         return NextResponse.json(
-          { error: "Select at least one new entry to import or link existing matched transactions." },
+          { error: "Select at least one new entry to import, link matched transactions, or archive a statement file." },
           { status: 400 }
         );
       }
