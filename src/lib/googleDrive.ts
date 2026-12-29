@@ -453,3 +453,106 @@ export async function downloadDriveFileBuffer(
       meta.webViewLink || `https://drive.google.com/file/d/${encodeURIComponent(meta.id)}/view`,
   };
 }
+
+/**
+ * Extracts a Google Drive file ID from either a raw ID or a drive.google.com / docs.google.com URL.
+ */
+export function extractDriveFileId(input?: string | null): string | null {
+  if (!input) return null;
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  if (/^[a-zA-Z0-9_-]{10,120}$/.test(trimmed)) return trimmed;
+
+  const patterns = [
+    /\/file\/d\/([a-zA-Z0-9_-]{10,120})/,
+    /\/d\/([a-zA-Z0-9_-]{10,120})/,
+    /[?&]id=([a-zA-Z0-9_-]{10,120})/,
+  ];
+  for (const re of patterns) {
+    const m = trimmed.match(re);
+    if (m?.[1]) return m[1];
+  }
+  return null;
+}
+
+const GOOGLE_EXPORT_TO_PDF = new Set([
+  "application/vnd.google-apps.document",
+  "application/vnd.google-apps.spreadsheet",
+  "application/vnd.google-apps.presentation",
+]);
+
+/**
+ * Fetches any linked Google Drive file (PDF, image, document, spreadsheet) using the organization's
+ * stored read-only OAuth connection so accountants and team members can preview files without a Google login.
+ */
+export async function fetchDriveFileForPreview(
+  orgId: string,
+  fileId: string
+): Promise<{
+  buffer: Buffer;
+  fileName: string;
+  mimeType: string;
+}> {
+  if (!isValidDriveId(fileId) || fileId === "root") {
+    throw new Error("Invalid Google Drive file ID.");
+  }
+
+  const token = await getValidAccessToken(orgId);
+  const metaRes = await fetch(
+    `${GOOGLE_DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size&supportsAllDrives=true`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+
+  if (metaRes.status === 401) {
+    accessTokenCache.delete(orgId);
+    throw new Error("DRIVE_EXPIRED");
+  }
+  if (metaRes.status === 404) {
+    throw new Error("DRIVE_NOT_FOUND");
+  }
+  if (!metaRes.ok) {
+    throw new Error("Could not retrieve file metadata from Google Drive.");
+  }
+
+  const meta = (await metaRes.json()) as {
+    id: string;
+    name: string;
+    mimeType: string;
+    size?: string;
+  };
+
+  if (meta.size && Number(meta.size) > MAX_DRIVE_FILE_BYTES) {
+    throw new Error("File exceeds the 15 MB preview limit.");
+  }
+
+  let downloadUrl: string;
+  let finalMime = meta.mimeType || "application/octet-stream";
+  let fileName = path.basename(meta.name || "document");
+
+  if (GOOGLE_EXPORT_TO_PDF.has(meta.mimeType)) {
+    downloadUrl = `${GOOGLE_DRIVE_API}/files/${encodeURIComponent(fileId)}/export?mimeType=application/pdf`;
+    finalMime = "application/pdf";
+    if (!fileName.toLowerCase().endsWith(".pdf")) fileName += ".pdf";
+  } else {
+    downloadUrl = `${GOOGLE_DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`;
+  }
+
+  const fileRes = await fetch(downloadUrl, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (fileRes.status === 401) {
+    accessTokenCache.delete(orgId);
+    throw new Error("DRIVE_EXPIRED");
+  }
+  if (!fileRes.ok) {
+    throw new Error("Failed to download file from Google Drive.");
+  }
+
+  const buffer = Buffer.from(await fileRes.arrayBuffer());
+  if (buffer.length > MAX_DRIVE_FILE_BYTES) {
+    throw new Error("File exceeds the 15 MB preview limit.");
+  }
+
+  return { buffer, fileName, mimeType: finalMime };
+}
+
